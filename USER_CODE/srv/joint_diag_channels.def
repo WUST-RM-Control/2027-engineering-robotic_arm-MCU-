@@ -1,0 +1,93 @@
+/* 单一通道表：顺序即 VOFA ch0..ch65（普通/示教/PbD 模式协议 v5，500 Hz，268 字节/帧）。
+ * 修改通道或顺序必须递增 JOINT_DIAG_VERSION。
+ *
+ * global_flags（bits 0..23，float32 无损整数）：
+ *   bit0=Robo_Enable, bit1=IF_Seting_Zero, bit2=gravity_ff_en, bit3=harness_ff_en,
+ *   bit4=usb_drop_nonzero, bit5=rnea_valid, bit6=j4_inertia_sched_en,
+ *   bits8..23=usb_drop 累计帧数（上限 65535）
+ *
+ * state_bits_<j>（bits 0..23，float32 无损整数）：
+ *   bit0=enabled, bit1=online, bit2=initialized, bit3=control_valid,
+ *   bit4=submit_valid, bit5=submit_ok, bit6=traj_en, bit7=fric_en,
+ *   bit8=speed_pid_sat, bit9=joint_output_sat, bit10=driver_gated_or_clipped,
+ *   bit11=integral_sat, bit12=total_cmd_sat, bit13=traj_out_of_range,
+ *   bit14=mit_active, bits16..23=motor error/state code（达妙 1 表示使能，0 表示失能）
+ *
+ * pbd_state（bits 0..23，float32 无损整数）：
+ *   bits0..3=arm_work_mode, bits4..7=pbd_step, bits8..15=episode_id,
+ *   bits16..19=clap_state, bit20=teach_rec_flag, bit21=limit_warn
+ */
+JOINT_DIAG_CHANNEL(version, "1") /* 0: 普通/静态辨识/PbD 日志协议版本，固定 5 */
+JOINT_DIAG_CHANNEL(frame, "count") /* 1: 500 Hz 控制帧号，低 24 位 */
+JOINT_DIAG_CHANNEL(time_s, "s") /* 2: 本帧起点，相对日志启动时间 */
+JOINT_DIAG_CHANNEL(global_flags, "bits") /* 3: 全局运行状态位与 usb_drop 计数 */
+JOINT_DIAG_CHANNEL(q_yaw, "rad") /* 4: Yaw 物理关节角度，已减软件零点 */
+JOINT_DIAG_CHANNEL(v_yaw, "rad/s") /* 5: Yaw 协议反馈角速度 */
+JOINT_DIAG_CHANNEL(tau_cmd_yaw, "N*m") /* 6: Yaw 驱动门控限幅后总指令 driver_output */
+JOINT_DIAG_CHANNEL(tau_fb_yaw, "N*m") /* 7: Yaw 同包电机反馈力矩 */
+JOINT_DIAG_CHANNEL(tau_ff_yaw, "N*m") /* 8: Yaw 本拍实际注入前馈总和 */
+JOINT_DIAG_CHANNEL(fb_age_ms_yaw, "ms") /* 9: Yaw 控制快照时刻反馈包龄 */
+JOINT_DIAG_CHANNEL(state_bits_yaw, "bits") /* 10: Yaw 状态、限幅与驱动状态打包位 */
+JOINT_DIAG_CHANNEL(temp_yaw, "degC") /* 11: Yaw 电机协议温度 */
+JOINT_DIAG_CHANNEL(q_p1, "rad") /* 12: Pitch1 物理关节角度，已减软件零点 */
+JOINT_DIAG_CHANNEL(v_p1, "rad/s") /* 13: Pitch1 协议反馈角速度 */
+JOINT_DIAG_CHANNEL(tau_cmd_p1, "N*m") /* 14: Pitch1 驱动门控限幅后总指令 driver_output */
+JOINT_DIAG_CHANNEL(tau_fb_p1, "N*m") /* 15: Pitch1 同包电机反馈力矩 */
+JOINT_DIAG_CHANNEL(tau_ff_p1, "N*m") /* 16: Pitch1 本拍实际注入前馈总和 */
+JOINT_DIAG_CHANNEL(fb_age_ms_p1, "ms") /* 17: Pitch1 控制快照时刻反馈包龄 */
+JOINT_DIAG_CHANNEL(state_bits_p1, "bits") /* 18: Pitch1 状态、限幅与驱动状态打包位 */
+JOINT_DIAG_CHANNEL(temp_p1, "degC") /* 19: Pitch1 电机协议温度 */
+JOINT_DIAG_CHANNEL(q_p2, "rad") /* 20: Pitch2 物理关节角度，已减软件零点 */
+JOINT_DIAG_CHANNEL(v_p2, "rad/s") /* 21: Pitch2 协议反馈角速度 */
+JOINT_DIAG_CHANNEL(tau_cmd_p2, "N*m") /* 22: Pitch2 驱动门控限幅后总指令 driver_output */
+JOINT_DIAG_CHANNEL(tau_fb_p2, "N*m") /* 23: Pitch2 同包电机反馈力矩 */
+JOINT_DIAG_CHANNEL(tau_ff_p2, "N*m") /* 24: Pitch2 本拍实际注入前馈总和 */
+JOINT_DIAG_CHANNEL(fb_age_ms_p2, "ms") /* 25: Pitch2 控制快照时刻反馈包龄 */
+JOINT_DIAG_CHANNEL(state_bits_p2, "bits") /* 26: Pitch2 状态、限幅与驱动状态打包位 */
+JOINT_DIAG_CHANNEL(temp_p2, "degC") /* 27: Pitch2 电机协议温度 */
+JOINT_DIAG_CHANNEL(q_j4, "rad") /* 28: J4 物理关节角度，已减软件零点 */
+JOINT_DIAG_CHANNEL(v_j4, "rad/s") /* 29: J4 协议反馈角速度 */
+JOINT_DIAG_CHANNEL(tau_cmd_j4, "N*m") /* 30: J4 驱动门控限幅后总指令 driver_output */
+JOINT_DIAG_CHANNEL(tau_fb_j4, "N*m") /* 31: J4 同包电机反馈力矩 */
+JOINT_DIAG_CHANNEL(tau_ff_j4, "N*m") /* 32: J4 本拍实际注入前馈总和（重力+线束） */
+JOINT_DIAG_CHANNEL(fb_age_ms_j4, "ms") /* 33: J4 控制快照时刻反馈包龄 */
+JOINT_DIAG_CHANNEL(state_bits_j4, "bits") /* 34: J4 状态、限幅与驱动状态打包位 */
+JOINT_DIAG_CHANNEL(temp_j4, "degC") /* 35: J4 电机协议温度 */
+JOINT_DIAG_CHANNEL(q_j5, "rad") /* 36: J5 物理关节角度（非兼容缩放坐标） */
+JOINT_DIAG_CHANNEL(v_j5, "rad/s") /* 37: J5 协议反馈角速度 */
+JOINT_DIAG_CHANNEL(tau_cmd_j5, "N*m") /* 38: J5 驱动门控限幅后总指令 driver_output */
+JOINT_DIAG_CHANNEL(tau_fb_j5, "N*m") /* 39: J5 同包电机反馈力矩 */
+JOINT_DIAG_CHANNEL(tau_ff_j5, "N*m") /* 40: J5 本拍实际注入前馈总和 */
+JOINT_DIAG_CHANNEL(fb_age_ms_j5, "ms") /* 41: J5 控制快照时刻反馈包龄 */
+JOINT_DIAG_CHANNEL(state_bits_j5, "bits") /* 42: J5 状态、限幅与驱动状态打包位 */
+JOINT_DIAG_CHANNEL(temp_j5, "degC") /* 43: J5 电机协议温度 */
+JOINT_DIAG_CHANNEL(q_j6, "rad") /* 44: J6 物理关节角度，已减软件零点 */
+JOINT_DIAG_CHANNEL(v_j6, "rad/s") /* 45: J6 协议反馈角速度 */
+JOINT_DIAG_CHANNEL(tau_cmd_j6, "N*m") /* 46: J6 驱动门控限幅后总指令 driver_output */
+JOINT_DIAG_CHANNEL(tau_fb_j6, "N*m") /* 47: J6 同包电机反馈力矩 */
+JOINT_DIAG_CHANNEL(tau_ff_j6, "N*m") /* 48: J6 本拍实际注入前馈总和 */
+JOINT_DIAG_CHANNEL(fb_age_ms_j6, "ms") /* 49: J6 控制快照时刻反馈包龄 */
+JOINT_DIAG_CHANNEL(state_bits_j6, "bits") /* 50: J6 状态、限幅与驱动状态打包位 */
+JOINT_DIAG_CHANNEL(temp_j6, "degC") /* 51: J6 电机协议温度 */
+JOINT_DIAG_CHANNEL(q_j7, "rad") /* 52: J7 物理关节角度，已减软件零点 */
+JOINT_DIAG_CHANNEL(v_j7, "rad/s") /* 53: J7 协议反馈角速度 */
+JOINT_DIAG_CHANNEL(tau_cmd_j7, "N*m") /* 54: J7 驱动门控限幅后总指令 driver_output */
+JOINT_DIAG_CHANNEL(tau_fb_j7, "N*m") /* 55: J7 同包电机反馈力矩 */
+JOINT_DIAG_CHANNEL(tau_ff_j7, "N*m") /* 56: J7 本拍实际注入前馈总和 */
+JOINT_DIAG_CHANNEL(fb_age_ms_j7, "ms") /* 57: J7 控制快照时刻反馈包龄 */
+JOINT_DIAG_CHANNEL(state_bits_j7, "bits") /* 58: J7 状态、限幅与驱动状态打包位 */
+JOINT_DIAG_CHANNEL(temp_j7, "degC") /* 59: J7 电机协议温度 */
+JOINT_DIAG_CHANNEL(q_clap, "rad") /* 60: Clap 物理角度（Total_Angle_Rad） */
+JOINT_DIAG_CHANNEL(v_clap, "rad/s") /* 61: Clap 协议速度 */
+JOINT_DIAG_CHANNEL(tau_cmd_clap, "N*m") /* 62: Clap 驱动门控后输出 driver_output */
+JOINT_DIAG_CHANNEL(tau_fb_clap, "N*m") /* 63: Clap 同包反馈力矩 */
+JOINT_DIAG_CHANNEL(state_bits_clap, "bits") /* 64: Clap 状态、限幅与驱动状态打包位 */
+JOINT_DIAG_CHANNEL(pbd_state, "bits") /* 65: PbD 状态字（mode/step/episode/clap/teach） */
+
+/* === 原先 96 通道 v3 定义暂时注释保留作参考（以 // 开头避免被通道正则抓取） === */
+// JOINT_DIAG_CHANNEL(version, "1") /* 0: 普通模式日志协议版本，固定 3 */
+// JOINT_DIAG_CHANNEL(frame, "count") /* 1: 控制帧号，低 24 位 */
+// JOINT_DIAG_CHANNEL(control_ms, "ms") /* 2: 本帧起点，相对日志启动 */
+// JOINT_DIAG_CHANNEL(control_dt_ms, "ms") /* 3: 相邻控制帧起点间隔 */
+// JOINT_DIAG_CHANNEL(execution_ms, "ms") /* 4: 本帧控制与提交耗时，不含 USB 打包 */
+// ...（完整 v3 历史通道表已迁移至 scripts/gimbal_diag.py V3_LEGACY_SCHEMA 以兼容旧 CSV）
