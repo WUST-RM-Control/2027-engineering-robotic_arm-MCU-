@@ -2,6 +2,7 @@
 #define INERTIA_SCHEDULING_H
 
 #include "PID.h"
+#include <stddef.h>
 #include <stdint.h>
 
 #define INERTIA_SCHED_NQ 7U

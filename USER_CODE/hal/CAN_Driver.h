@@ -2,7 +2,17 @@
 #define __CAN_Driver__
 
 #include "main.h"
+#include "osal.h"
 #include <stdint.h>
+
+/*===| CAN_TX 任务通知位与冷却退避周期（供 application/sys_tasks 使用） |===*/
+#define CAN_FLAG_TX_WAKEUP 0x01U
+#define CAN_FLAG_BUS_RECOVER 0x02U
+#define CAN_RECOVER_POLL_MS 5U
+
+/*===| 通用 CAN RX 分发回调签名（供上层注册电机、超电、外置 IMU 等解包器） |===*/
+typedef void (*can_rx_handler_t)(FDCAN_HandleTypeDef *hfdcan, uint16_t std_id,
+                                 const uint8_t *data, void *user_ctx);
 
 /*===| 发送队列元素：一帧 CAN 报文 |===*/
 typedef struct {
@@ -60,9 +70,24 @@ void CAN_Handle_ErrorStatus_FromISR(FDCAN_HandleTypeDef *hfdcan,
                                     uint32_t error_status_its);
 void CAN_Handle_Error_FromISR(FDCAN_HandleTypeDef *hfdcan);
 
-/*===| CAN 发送任务：优先级低于控制任务，遍历 3 条 CAN，
-        优先处理待恢复总线，再把队列帧塞进硬件 FIFO，空闲则阻塞等通知 |===*/
-void CAN_TX_Task(void *argument);
+/*===| 注册 CAN RX 分发回调（必须在 CAN_Init 开启接收中断前调用）
+        @return 0 = 注册成功，-1 = 参数非法或回调表已满 |===*/
+int CAN_RegisterRxHandler(can_rx_handler_t handler, void *user_ctx);
+
+/*===| ISR 接收分发入口：由 INT/can_callback.c 调用，逐个分发至已注册回调 |===*/
+void CAN_DispatchRx_FromISR(FDCAN_HandleTypeDef *hfdcan, uint16_t std_id,
+                            const uint8_t *data);
+
+/*===| 绑定 CAN_TX 任务句柄（由 application/sys_tasks/can_tx_task.c 启动后调用） |===*/
+void CAN_BindTxTask(osal_thread_t task);
+
+/*===| 处理待恢复的异常总线（供 CAN_TX_Task 调用）
+        @return 1 = 仍有总线处于冷却退避待重试；0 = 无待重试 |===*/
+uint8_t CAN_ProcessPendingRecovery(void);
+
+/*===| 排空一轮三条总线的软件发送队列（供 CAN_TX_Task 调用）
+        @return 1 = 本轮至少发出一帧；0 = 未发出任何帧 |===*/
+uint8_t CAN_TxDrainOnce(void);
 
 /*===| 手动排空一轮发送队列：只给不启动 RTOS 内核的临时工具用（Motor_DM_read）。
         内核运行时队列由 CAN_TX_Task 消费，不要调用 |===*/

@@ -165,6 +165,12 @@ typedef enum {
 } Motor_Test_Reason_EnumTypeDef;
 
 /**
+ * @brief 测试数据流非阻塞输出回调：返回 0 表示已接收发送，非 0 表示通道忙或未就绪
+ */
+typedef uint8_t (*motor_test_output_fn_t)(const uint8_t *data, uint16_t len,
+                                          void *user_ctx);
+
+/**
  * @brief 测试数据（调试器里看 / 改）
  */
 typedef struct {
@@ -255,6 +261,8 @@ typedef struct {
   /* ---- 绑定（Motor_Test_Init / Motor_Test_MIT_Init 二选一写入） ---- */
   joint_t *Joint;         /* 被测关节：电机设备 + 位置环 + 速度环（PID 参数由应用层填） */
   joint_mit_t *Joint_MIT; /* 被测混合 MIT 关节：非 NULL 时改走 joint_calc_MIT + motor_set_value_mit */
+  motor_test_output_fn_t Output_Fn; /* 字节流输出回调（由应用层注入，解除对 USB_Driver 的直接依赖） */
+  void *Output_Ctx;       /* 输出回调透传上下文 */
   float Dt;               /* 调用周期[s]，必须等于任务实际周期 */
 
   /* ---- 状态 ---- */
@@ -328,6 +336,12 @@ extern Motor_Test_StructTypeDef Motor_Test;
  * @return 0 成功，-1 参数不合法
  */
 int Motor_Test_Init(Motor_Test_StructTypeDef *t, joint_t *joint, float dt);
+
+/**
+ * @brief 绑定测试数据流非阻塞输出回调（如板级 USB_Send 适配器）
+ */
+void Motor_Test_Set_Output(Motor_Test_StructTypeDef *t,
+                           motor_test_output_fn_t output_fn, void *user_ctx);
 
 /**
  * @brief 模式初始化：绑定关节、设置周期、选择模式并清运行状态；保留配置参数

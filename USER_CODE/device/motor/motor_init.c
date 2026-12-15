@@ -9,7 +9,6 @@
 //=====================================================================================
 
 #include "motor_init.h"
-#include "Define.h"
 #include "Motor_DAMIAO_Driver.h"
 #include "Motor_DJI_Driver.h"
 #include "Motor_DM_read.h"

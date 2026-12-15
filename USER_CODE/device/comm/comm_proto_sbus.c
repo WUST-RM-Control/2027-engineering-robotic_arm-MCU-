@@ -1,6 +1,6 @@
 #include "comm_proto_sbus.h"
 #include "Remote_Control.h"
-#include "comm_os.h"
+#include "osal.h"
 
 #define COMM_SBUS_FRAME_LEN 18U
 
@@ -18,7 +18,7 @@ static comm_parse_ret_t sbus_parse(struct comm_port_t *port, const uint8_t *buf,
     return COMM_PARSE_INVALID;
   }
 
-  Remote_Rx_Commit_SBUS_Source(buf, REMOTE_SRC_SBUS, comm_os_get_ms());
+  Remote_Rx_Commit_SBUS_Source(buf, REMOTE_SRC_SBUS, osal_time_ms());
   *consumed = COMM_SBUS_FRAME_LEN;
   return COMM_PARSE_OK;
 }

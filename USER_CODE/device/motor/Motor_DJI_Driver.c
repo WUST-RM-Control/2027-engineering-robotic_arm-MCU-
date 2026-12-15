@@ -19,7 +19,7 @@
 #include "Motor_DJI_Driver.h"
 #include "CAN_Driver.h"
 #include "DWT.h"
-#include "Define.h"
+#include "math_utils.h"
 #include "motor_core.h"
 
 /*===| 电调 ID 与反馈 ID 的映射：反馈 ID = 0x200 + 电调 ID ===|*/

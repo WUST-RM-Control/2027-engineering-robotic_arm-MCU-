@@ -18,7 +18,7 @@
 
 #include "Motor_DM_read.h"
 #include "CAN_Driver.h"
-#include "cmsis_os2.h"
+#include "osal.h"
 #include <math.h>
 #include <string.h>
 
@@ -59,7 +59,7 @@ static const motor_ops_t s_dm_read_ops; /* 下面定义，写/存函数要比较
 /*===|==================== 等待 / 发送 ====================|===*/
 
 static uint8_t dm_kernel_running(void) {
-  return (osKernelGetState() == osKernelRunning) ? 1U : 0U;
+  return osal_kernel_running() ? 1U : 0U;
 }
 
 /**
@@ -68,7 +68,7 @@ static uint8_t dm_kernel_running(void) {
  */
 static void dm_wait_ms(uint32_t ms) {
   if (dm_kernel_running() != 0U) {
-    osDelay(ms);
+    osal_delay_ms(ms);
     return;
   }
   while (ms-- != 0U) {

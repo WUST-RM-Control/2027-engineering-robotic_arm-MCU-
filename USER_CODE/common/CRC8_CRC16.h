@@ -18,7 +18,8 @@
 #ifndef CRC8_CRC16_H
 #define CRC8_CRC16_H
 
-#include "main.h"
+#include <stddef.h>
+#include <stdint.h>
 
 #define TRUE 1
 #define FALSE 0

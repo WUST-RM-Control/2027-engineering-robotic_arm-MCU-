@@ -1,5 +1,5 @@
 #include "USART_Driver.h"
-#include "stm32g4xx_hal.h"
+#include "stm32h7xx_hal.h"
 
 /* HAL weak 回调统一放在 OBJECT 库 USER_CODE/int，避免放进 STATIC 库时被 --gc-sections 裁掉 */
 

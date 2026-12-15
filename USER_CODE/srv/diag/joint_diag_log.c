@@ -1,5 +1,5 @@
 #include "joint_diag_log.h"
-#include "USB_Driver.h"
+#include "DWT.h"
 #include <math.h>
 #include <string.h>
 
@@ -147,6 +147,15 @@ static float build_global_flags(const joint_diag_log_t *log,
   return (float)bits;
 }
 
+void Joint_Diag_Log_Set_Output(joint_diag_log_t *log,
+                               joint_diag_output_fn_t output_fn,
+                               void *user_ctx) {
+  if (log == NULL)
+    return;
+  log->output_fn = output_fn;
+  log->output_ctx = user_ctx;
+}
+
 void Joint_Diag_Log_Begin(joint_diag_log_t *log) {
   if (log == NULL)
     return;
@@ -236,15 +245,16 @@ void Joint_Diag_Log_End(joint_diag_log_t *log, const joint_diag_context_t *ctx,
   log->cycle_active = 0U;
 
   uint32_t frame = log->frame++;
-  if (!enabled || ctx == NULL) {
+  if (!enabled || ctx == NULL || log->output_fn == NULL) {
     log->pending = 0U;
     return;
   }
 
-  /* 上一块可能仍被 CDC 使用，只在本块成功提交后轮换。 */
+  /* 上一块可能仍被发送器使用，只在本块成功提交后轮换。 */
   uint8_t sent_pending = 0U;
   if (log->pending) {
-    if (USB_Send(log->buffers[log->fill], JOINT_DIAG_FRAME_BYTES) != 0U) {
+    if (log->output_fn(log->buffers[log->fill], JOINT_DIAG_FRAME_BYTES,
+                       log->output_ctx) != 0U) {
       ++log->drop;
       return;
     }
@@ -328,7 +338,8 @@ void Joint_Diag_Log_End(joint_diag_log_t *log, const joint_diag_context_t *ctx,
   memcpy(buffer + sizeof(ch), tail, sizeof(tail));
   /* 若本拍开始时刚发出积压帧，本块留到下拍，避免一拍尝试两次发送。 */
   log->pending = 1U;
-  if (!sent_pending && USB_Send(buffer, JOINT_DIAG_FRAME_BYTES) == 0U) {
+  if (!sent_pending &&
+      log->output_fn(buffer, JOINT_DIAG_FRAME_BYTES, log->output_ctx) == 0U) {
     log->fill ^= 1U;
     log->pending = 0U;
   }

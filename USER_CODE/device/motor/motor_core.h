@@ -35,8 +35,8 @@
 #define __MOTOR_CORE_H__
 
 #include "fdcan.h"
-#include "control_units.h"
 #include "main.h"
+#include "math_utils.h"
 #include <stdint.h>
 
 /*===| 帧刷新兜底：值没变时，最多隔多少毫秒重发一次本帧（0 = 不刷新）
@@ -173,6 +173,13 @@ typedef struct {
    */
   int (*recover)(struct motor_device_t *dev);
 
+  /**
+   * @brief 失联判定前钩子（可选，由 error_core 适配器在判失联前调用）
+   * @param notify_ready 1=恢复任务已就绪可发起多步恢复；0=恢复任务尚未启动
+   * @return 1=允许上报 ERR_LOST 并触发恢复；0=抑制本次恢复通知（已有恢复事务在途等）
+   */
+  int (*on_lost)(struct motor_device_t *dev, uint8_t notify_ready);
+
   /*--- 反馈类 ---*/
   /**
    * @brief 解析反馈帧
@@ -254,6 +261,8 @@ typedef struct motor_driver_t {
   const char *name; // 驱动名，如 "dji_3508"
   motor_type_id_t type_id; // 本驱动负责的设备识别号（取值见驱动头文件）
 
+  uint16_t err_lost_limit; // 200Hz 失联判定计数上限（0 表示使用 error_core 默认值）
+
   const motor_ops_t *ops; // 本驱动的操作表实例（驱动文件内 static 定义）
 
   /**
@@ -310,6 +319,16 @@ int motor_driver_match(void);
  */
 int motor_receive(FDCAN_HandleTypeDef *hfdcan, uint16_t id,
                   const uint8_t *data);
+
+/**
+ * @brief  按注册序号取已注册电机设备（供监控适配与诊断使用，越界返回 NULL）
+ */
+motor_device_t *motor_device_get(uint16_t idx);
+
+/**
+ * @brief  重建 FDCAN RX 常数级查找表（motor_driver_match 末尾自动调用）
+ */
+void motor_rx_lut_rebuild(void);
 
 /**
  * @brief  按名查找设备（调试/初始化用，不在控制环里调用）

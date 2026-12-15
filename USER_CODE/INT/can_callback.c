@@ -1,10 +1,6 @@
 #include "CAN_Driver.h"
-#include "Define.h"
-#include "INS.h"
-#include "RoboControl.h"
 #include "fdcan.h"
-#include "motor_core.h"
-#include "stm32g4xx_hal.h"
+#include "stm32h7xx_hal.h"
 
 /* 硬件 RX FIFO0 深度为 3；单次回调上限设 16 帧以完全排空突发帧并防止异常死循环 */
 #define CAN_RX_FIFO0_MAX_DRAIN 16U
@@ -12,16 +8,8 @@
 static void CAN_DispatchRxFrame(FDCAN_HandleTypeDef *hfdcan,
                                 const FDCAN_RxHeaderTypeDef *rx_header,
                                 const uint8_t *rx_data) {
-  /* 电机反馈：电机框架按设备表里的 (hfdcan, rx_id) 查表并解包，
-     本文件不再关心任何具体电机 ID 与协议细节 */
-  motor_receive(hfdcan, (uint16_t)rx_header->Identifier, rx_data);
-  if (hfdcan == &SuperCap_CAN &&
-      rx_header->Identifier == SuperCap_FeedBack_CAN_ID) {
-    RoboControl_UpdateSuperCapFeedback((uint8_t *)rx_data);
-  }
-  if (hfdcan == &IMU_CAN && rx_header->Identifier == IMU_FeedBack_CAN_ID) {
-    INS_Get_Data_Call_Back((uint8_t *)rx_data);
-  }
+  /* 通过 hal 层的通用回调注册表分发至电机、超电与外置 IMU 等解包器 */
+  CAN_DispatchRx_FromISR(hfdcan, (uint16_t)rx_header->Identifier, rx_data);
 }
 
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan,

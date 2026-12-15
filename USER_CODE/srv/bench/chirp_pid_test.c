@@ -4,8 +4,8 @@
 //      说明见 chirp_pid_test.h
 //=====================================================================================
 #include "chirp_pid_test.h"
-#include "Function.h"
-#include "USB_Driver.h"
+#include "DWT.h"
+#include "math_utils.h"
 #include "motor_init.h"
 #include <math.h>
 #include <string.h>
@@ -144,12 +144,16 @@ static void Motor_Test_Put_Float(uint8_t *p, float f) {
 }
 
 /**
- * @brief 追加一帧 JustFloat，USB 空闲时把攒下的帧发出去
- * @note  USB_Send 不复制数据：交出去的那块在下一次 USB_Send 返回 OK
- *        之前不能动。返回 OK 说明上一块已经发完，这时换回去写才安全
+ * @brief 追加一帧 JustFloat，输出通道空闲时把攒下的帧发出去
+ * @note  输出回调零拷贝使用 s_usb_buf：交出去的那块在下一次回调返回 0
+ *        之前不能动。返回 0 说明上一块已经发完，这时换回去写才安全
  */
 static void Motor_Test_Send(Motor_Test_StructTypeDef *t,
                             const float ch[MOTOR_TEST_CH]) {
+  if (t == NULL || t->Output_Fn == NULL) {
+    return;
+  }
+
   if (s_usb_len + MOTOR_TEST_FRAME_BYTES <= sizeof(s_usb_buf[0])) {
     uint8_t *p = &s_usb_buf[s_usb_fill][s_usb_len];
     for (uint8_t i = 0; i < MOTOR_TEST_CH; i++)
@@ -164,7 +168,7 @@ static void Motor_Test_Send(Motor_Test_StructTypeDef *t,
   }
 
   if (s_usb_len > 0U &&
-      USB_Send(s_usb_buf[s_usb_fill], (uint8_t)s_usb_len) == 0U) {
+      t->Output_Fn(s_usb_buf[s_usb_fill], s_usb_len, t->Output_Ctx) == 0U) {
     s_usb_fill ^= 1U;
     s_usb_len = 0U;
   }
@@ -966,6 +970,14 @@ static void Motor_Test_Reset_Runtime(Motor_Test_StructTypeDef *t, float dt) {
   t->Send_Status = 0;
   t->Disable_Status = 0;
   Chirp_Stop(&t->Chirp);
+}
+
+void Motor_Test_Set_Output(Motor_Test_StructTypeDef *t,
+                           motor_test_output_fn_t output_fn, void *user_ctx) {
+  if (t == NULL)
+    return;
+  t->Output_Fn = output_fn;
+  t->Output_Ctx = user_ctx;
 }
 
 int Motor_Test_Init(Motor_Test_StructTypeDef *t, joint_t *joint, float dt) {

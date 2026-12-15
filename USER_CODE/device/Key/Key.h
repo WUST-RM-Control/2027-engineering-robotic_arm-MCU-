@@ -27,6 +27,11 @@ typedef enum {
 
 extern Key_Data_StructTypeDef Key_Data;
 
+/**
+ * @brief 绑定板级用户按键 GPIO 端口与引脚（不调用时默认使用 CubeMX USER_Key_*）
+ */
+void Key_BindPin(GPIO_TypeDef *port, uint16_t pin);
+
 void Key_Init(void);
 
 void Key_Scan_Task(void);

@@ -24,7 +24,7 @@
 #include "Motor_DAMIAO_Driver.h"
 #include "CAN_Driver.h"
 #include "DWT.h"
-#include "Define.h"
+#include "math_utils.h"
 #include "motor_core.h"
 #include <math.h>
 

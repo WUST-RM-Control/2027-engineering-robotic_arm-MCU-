@@ -18,7 +18,8 @@
 #include "CRC8_CRC16.h"
 #include "Remote_Control.h"
 #include "comm_core.h"
-#include "comm_os.h"
+#include "osal.h"
+#include <string.h>
 
 Referee_Package_Header_StructTypedef Referee_Package_Header; //包头
 Referee_PackData_StructTypedef Referee_PackData;             //包体
@@ -75,9 +76,9 @@ static void referee_apply_table(const referee_dispatch_entry_t *table,
   for (size_t i = 0U; i < table_len; i++) {
     if (table[i].cmd_id == cmd_id) {
       if (payload_len >= table[i].size) {
-        uint32_t primask = comm_os_irq_save();
+        uint32_t primask = osal_irq_save();
         memcpy(table[i].dst, payload, table[i].size);
-        comm_os_irq_restore(primask);
+        osal_irq_restore(primask);
       }
       return;
     }
@@ -104,7 +105,7 @@ void ImageLink_ApplyPayload(uint16_t cmd_id, const uint8_t *payload,
  * @brief 裁判系统数据初始化
  */
 void Referee_Data_Init(void) {
-  uint32_t primask = comm_os_irq_save();
+  uint32_t primask = osal_irq_save();
   memset(&Referee_Package_Header, 0,
          sizeof(Referee_Package_Header_StructTypedef));
   memset(&Referee_PackData, 0, sizeof(Referee_PackData_StructTypedef));
@@ -125,7 +126,7 @@ void Referee_Data_Init(void) {
   Robo_PowerHeatData.buffer_energy = 55U; //在裁判系统断开连接时可操控
   Robo_State.chassis_power_limit = 120U;
   Robo_State.shooter_barrel_heat_limit = 1000U;
-  comm_os_irq_restore(primask);
+  osal_irq_restore(primask);
 }
 
 /**
@@ -182,7 +183,7 @@ void ImageLink_Data_Unpack(uint8_t *frame) {
     } else if (frame[offset] == 0xA9U && frame[offset + 1U] == 0x53U) {
       if (Remote_Validate_SBUS_18B(frame + offset + 2U)) {
         Remote_Rx_Commit_SBUS_Source(frame + offset + 2U, REMOTE_SRC_IMAGELINK,
-                                     comm_os_get_ms());
+                                     osal_time_ms());
       }
       offset = (uint16_t)(offset + 20U);
     } else {
@@ -202,9 +203,9 @@ void Custom_Controler_Send(UART_HandleTypeDef *huart, uint8_t *Data,
   }
 
   static uint8_t s_ctrl_seq = 0U;
-  uint32_t primask = comm_os_irq_save();
+  uint32_t primask = osal_irq_save();
   uint8_t seq = ++s_ctrl_seq;
-  comm_os_irq_restore(primask);
+  osal_irq_restore(primask);
 
   uint8_t frame[DATA_FRAME_LENGTH];
   frame[0] = HEADER_SOF;

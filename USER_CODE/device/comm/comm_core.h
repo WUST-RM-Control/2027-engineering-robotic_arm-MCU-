@@ -55,6 +55,7 @@ typedef struct comm_port_t {
   uint16_t tx_ring_size;
 
   const comm_protocol_t *proto;
+  uint16_t rx_timeout_ms; /* 接收超时阈值 [ms]（0 表示使用默认 500 ms） */
 
   /*--- 2. 框架运行态（comm_core 初始化并维护） ---*/
   uint8_t port_idx;
@@ -65,6 +66,8 @@ typedef struct comm_port_t {
   uint16_t tx_inflight_len;
   volatile uint8_t rx_err_req;
   volatile uint8_t usb_rx_paused;
+  volatile uint8_t online_rx_ping; /* 供 error_core 一次性消费的帧在线心跳 */
+  volatile uint8_t rx_online;      /* 持续通信在线状态标志 */
 
   /*--- 3. 诊断统计（调试器直接观察） ---*/
   uint32_t rx_bytes;

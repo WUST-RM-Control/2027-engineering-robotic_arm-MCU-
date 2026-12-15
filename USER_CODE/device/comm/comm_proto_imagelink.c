@@ -1,7 +1,7 @@
 #include "comm_proto_imagelink.h"
 #include "Referee_Unpack.h"
 #include "Remote_Control.h"
-#include "comm_os.h"
+#include "osal.h"
 #include "comm_proto_referee.h"
 
 #define COMM_IMAGELINK_RC_SOF0 0xA9U
@@ -49,7 +49,7 @@ static comm_parse_ret_t imagelink_parse(struct comm_port_t *port,
       return COMM_PARSE_INVALID;
     }
     Remote_Rx_Commit_SBUS_Source(&buf[2], REMOTE_SRC_IMAGELINK,
-                                 comm_os_get_ms());
+                                 osal_time_ms());
     *consumed = COMM_IMAGELINK_RC_LEN;
     return COMM_PARSE_OK;
   }

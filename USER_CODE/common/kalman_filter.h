@@ -23,17 +23,8 @@
 */
 
 #include "arm_math.h"
-#include "main.h"
-#include "stdint.h"
-#include "stdlib.h"
-
-#ifndef user_malloc
-#ifdef _CMSIS_OS_H
-#define user_malloc pvPortMalloc
-#else
-#define user_malloc malloc
-#endif
-#endif
+#include <stddef.h>
+#include <stdint.h>
 
 #define mat arm_matrix_instance_f32
 #define Matrix_Init arm_mat_init_f32
@@ -110,8 +101,20 @@ typedef struct kf_t {
 
 extern uint16_t sizeof_float, sizeof_double;
 
-void Kalman_Filter_Init(KalmanFilter_t *kf, uint8_t xhatSize, uint8_t uSize,
-                        uint8_t zSize);
+/* 按维度计算静态工作区元素数量，供调用方静态分配，禁止堆分配 */
+#define KF_FLOAT_POOL_ELEMS(x, u, z)                                           \
+  ((uint32_t)(z) + (uint32_t)(z) + (uint32_t)(x) + (uint32_t)(x) +             \
+   (uint32_t)(z) + (uint32_t)(u) + (uint32_t)(x) + (uint32_t)(x) +             \
+   (uint32_t)(u) + (uint32_t)(z) + (uint32_t)(x) * (uint32_t)(x) * 7U +        \
+   (uint32_t)(x) * (uint32_t)(u) + (uint32_t)(x) * (uint32_t)(z) * 3U +        \
+   (uint32_t)(z) * (uint32_t)(z) + (uint32_t)(x) * 2U)
+#define KF_U8_POOL_ELEMS(z) ((uint32_t)(z) * 2U)
+
+/* 静态缓冲初始化：成功返回 0，参数非法或缓冲容量不足返回 -1 */
+int Kalman_Filter_Init_Static(KalmanFilter_t *kf, uint8_t xhatSize,
+                              uint8_t uSize, uint8_t zSize, float *float_pool,
+                              uint32_t float_cap, uint8_t *u8_pool,
+                              uint32_t u8_cap);
 void Kalman_Filter_Measure(KalmanFilter_t *kf);
 void Kalman_Filter_xhatMinusUpdate(KalmanFilter_t *kf);
 void Kalman_Filter_PminusUpdate(KalmanFilter_t *kf);

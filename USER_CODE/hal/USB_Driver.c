@@ -1,6 +1,4 @@
 #include "USB_Driver.h"
-#include "comm_core.h"
-#include "comm_os.h"
 #include "usb_device.h"
 #include "usbd_cdc.h"
 #include "usbd_cdc_if.h"
@@ -11,8 +9,24 @@
 uint8_t USB_Data[64] = {0};
 uint32_t USB_Tick = 0;
 
-extern USBD_HandleTypeDef hUsbDeviceFS;
-extern uint8_t UserRxBufferFS[APP_RX_DATA_SIZE];
+extern USBD_HandleTypeDef hUsbDeviceHS;
+extern uint8_t UserRxBufferHS[APP_RX_DATA_SIZE];
+
+static usb_hal_cb_t s_usb_cb = {0};
+
+void USB_RegisterCallbacks(const usb_hal_cb_t *cb) {
+  if (cb == NULL) {
+    s_usb_cb = (usb_hal_cb_t){0};
+    return;
+  }
+  s_usb_cb = *cb;
+}
+
+void *USB_Driver_GetHwHandle(void) { return &hUsbDeviceHS; }
+
+uint16_t USB_Driver_GetRxPacketSize(void) {
+  return (uint16_t)CDC_DATA_FS_MAX_PACKET_SIZE;
+}
 
 /**
  * @brief USB发送数据
@@ -21,11 +35,11 @@ extern uint8_t UserRxBufferFS[APP_RX_DATA_SIZE];
  * @return USBD_OK 已开始发送；USBD_BUSY 上一包还没发完；USBD_FAIL USB 还没枚举
  */
 uint8_t USB_Send(uint8_t *Data, uint16_t Length) {
-  /* 没插电脑、还没枚举时 CDC 句柄为空，CDC_Transmit_FS 会解引用空指针 */
-  if (hUsbDeviceFS.pClassData == NULL) {
+  /* 没插电脑、还没枚举时 CDC 句柄为空，CDC_Transmit_HS 会解引用空指针 */
+  if (hUsbDeviceHS.pClassData == NULL) {
     return USBD_FAIL;
   }
-  return CDC_Transmit_FS(Data, Length);
+  return CDC_Transmit_HS(Data, Length);
 }
 
 uint8_t USB_Driver_RxPushFromISR(const uint8_t *buf, uint32_t len) {
@@ -36,58 +50,32 @@ uint8_t USB_Driver_RxPushFromISR(const uint8_t *buf, uint32_t len) {
     USB_Tick++;
   }
 
-  comm_port_t *port = comm_find_port_by_hw(&hUsbDeviceFS);
-  if (port == NULL || port->rx_ring_mem == NULL || port->proto == NULL) {
+  if (s_usb_cb.on_rx_from_isr == NULL) {
     return 0U;
   }
-
-  if (buf != NULL && len > 0U) {
-    uint16_t push_len = (len > 0xFFFFU) ? 0xFFFFU : (uint16_t)len;
-    comm_core_rx_push_from_isr(port, buf, push_len);
-  }
-
-  /* 写入当前包后剩余不足 1 个全速包（64B）时暂停重臂，触发 USB 硬件 NAK 流控 */
-  if (RingBuffer_Free(&port->rx_ring) < CDC_DATA_FS_MAX_PACKET_SIZE) {
-    port->usb_rx_paused = 1U;
-    return 1U;
-  }
-
-  port->usb_rx_paused = 0U;
-  return 0U;
+  return s_usb_cb.on_rx_from_isr(&hUsbDeviceHS, buf, len);
 }
 
-void USB_Driver_ResumeRx(struct comm_port_t *port) {
-  if (port == NULL || port->bus_type != COMM_BUS_USB_CDC ||
-      hUsbDeviceFS.pClassData == NULL) {
+void USB_Driver_ReArmRx(void) {
+  if (hUsbDeviceHS.pClassData == NULL) {
     return;
   }
-
-  uint32_t primask = comm_os_irq_save();
-  if (port->usb_rx_paused != 0U &&
-      RingBuffer_Free(&port->rx_ring) >= CDC_DATA_FS_MAX_PACKET_SIZE) {
-    port->usb_rx_paused = 0U;
-    USBD_CDC_SetRxBuffer(&hUsbDeviceFS, UserRxBufferFS);
-    USBD_CDC_ReceivePacket(&hUsbDeviceFS);
-  }
-  comm_os_irq_restore(primask);
+  USBD_CDC_SetRxBuffer(&hUsbDeviceHS, UserRxBufferHS);
+  USBD_CDC_ReceivePacket(&hUsbDeviceHS);
 }
 
 void USB_Driver_OnReset(void) {
-  comm_port_t *port = comm_find_port_by_hw(&hUsbDeviceFS);
-  if (port != NULL) {
-    port->usb_rx_paused = 0U;
-    comm_core_reset_tx(port);
+  if (s_usb_cb.on_reset != NULL) {
+    s_usb_cb.on_reset(&hUsbDeviceHS);
   }
 }
 
-int USB_Driver_StartTx(struct comm_port_t *port, const uint8_t *data,
-                       uint16_t len) {
-  if (port == NULL || port->bus_type != COMM_BUS_USB_CDC || data == NULL ||
-      len == 0U || hUsbDeviceFS.pClassData == NULL) {
+int USB_Driver_StartTxRaw(const uint8_t *data, uint16_t len) {
+  if (data == NULL || len == 0U || hUsbDeviceHS.pClassData == NULL) {
     return -1;
   }
 
-  uint8_t rc = CDC_Transmit_FS((uint8_t *)(uintptr_t)data, len);
+  uint8_t rc = CDC_Transmit_HS((uint8_t *)(uintptr_t)data, len);
   if (rc == USBD_OK) {
     return 0;
   }
@@ -98,9 +86,8 @@ int USB_Driver_StartTx(struct comm_port_t *port, const uint8_t *data,
 }
 
 void USB_Driver_TxCpltFromISR(void) {
-  comm_port_t *port = comm_find_port_by_hw(&hUsbDeviceFS);
-  if (port != NULL) {
-    comm_core_on_tx_cplt_from_isr(port);
+  if (s_usb_cb.on_tx_cplt_from_isr != NULL) {
+    s_usb_cb.on_tx_cplt_from_isr(&hUsbDeviceHS);
   }
 }
 
@@ -112,10 +99,11 @@ void USB_ReceiveCallback(uint8_t *buf, uint32_t len) {
 }
 
 /**
- * @brief USB_Printf（经 comm_send 非阻塞入队并由 CDC_TransmitCplt_FS 续发）
+ * @brief USB_Printf（经上层回调非阻塞入队并由 CDC_TransmitCplt_HS 续发）
  */
 void USB_Printf(const char *fmt, ...) {
-  if (fmt == NULL || hUsbDeviceFS.pClassData == NULL) {
+  if (fmt == NULL || hUsbDeviceHS.pClassData == NULL ||
+      s_usb_cb.send_bytes == NULL) {
     return;
   }
 
@@ -128,11 +116,7 @@ void USB_Printf(const char *fmt, ...) {
   if (ret <= 0) {
     return;
   }
-  uint16_t len = ((size_t)ret >= sizeof(buf))
-                     ? (uint16_t)(sizeof(buf) - 1U)
-                     : (uint16_t)ret;
-  comm_port_t *port = comm_find_port_by_hw(&hUsbDeviceFS);
-  if (port != NULL) {
-    (void)comm_send(port, (const uint8_t *)buf, len);
-  }
+  uint16_t len = ((size_t)ret >= sizeof(buf)) ? (uint16_t)(sizeof(buf) - 1U)
+                                              : (uint16_t)ret;
+  (void)s_usb_cb.send_bytes(&hUsbDeviceHS, (const uint8_t *)buf, len);
 }

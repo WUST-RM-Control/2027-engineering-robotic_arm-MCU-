@@ -12,6 +12,7 @@
  ******************************************************************************
  */
 #include "controller.h"
+#include <math.h>
 #include <stdint.h>
 
 /******************************** FUZZY PID **********************************/
@@ -72,13 +73,16 @@ void Fuzzy_Rule_Init(FuzzyRule_t *fuzzyRule, float (*fuzzyRuleKp)[7],
   fuzzyRule->ecStep = ecStep;
 }
 void Fuzzy_Rule_Implementation(FuzzyRule_t *fuzzyRule, float measure,
-                               float ref) {
+                               float ref, float dt_s) {
   float eLeftTemp, ecLeftTemp;
   float eRightTemp, ecRightTemp;
   int eLeftIndex, ecLeftIndex;
   int eRightIndex, ecRightIndex;
 
-  fuzzyRule->dt = DWT_GetDeltaT((void *)fuzzyRule->DWT_CNT);
+  if (fuzzyRule == NULL || dt_s <= 0.0f) {
+    return;
+  }
+  fuzzyRule->dt = dt_s;
 
   fuzzyRule->e = ref - measure;
   fuzzyRule->ec = (fuzzyRule->e - fuzzyRule->eLast) / fuzzyRule->dt;
@@ -245,11 +249,15 @@ void INS_PID_Init(PID_t *pid, float max_out, float intergral_limit,
  * @param[in]      期望值
  * @retval         返回空
  */
-float INS_PID_Position_Calculate(PID_t *pid, float measure, float ref) {
+float INS_PID_Position_Calculate(PID_t *pid, float measure, float ref,
+                                 float dt_s) {
+  if (pid == NULL || dt_s <= 0.0f) {
+    return 0.0f;
+  }
   if (pid->Improve & ErrorHandle)
     f_PID_ErrorHandle(pid);
 
-  pid->dt = DWT_GetDeltaT((void *)&pid->DWT_CNT);
+  pid->dt = dt_s;
 
   pid->Measure = measure;
   pid->Ref = ref;
@@ -475,8 +483,11 @@ void Feedforward_Init(Feedforward_t *ffc, float max_out, float *c, float lpf_rc,
  * @param[in]      期望值
  * @retval         返回空
  */
-float Feedforward_Calculate(Feedforward_t *ffc, float ref) {
-  ffc->dt = DWT_GetDeltaT((uint32_t *)ffc->DWT_CNT);
+float Feedforward_Calculate(Feedforward_t *ffc, float ref, float dt_s) {
+  if (ffc == NULL || dt_s <= 0.0f) {
+    return 0.0f;
+  }
+  ffc->dt = dt_s;
 
   ffc->Ref = ref * ffc->dt / (ffc->LPF_RC + ffc->dt) +
              ffc->Ref * ffc->LPF_RC / (ffc->LPF_RC + ffc->dt);
@@ -547,8 +558,11 @@ void LDOB_Init(LDOB_t *ldob, float max_d, float deadband, float *c,
   ldob->Disturbance = 0;
 }
 
-float LDOB_Calculate(LDOB_t *ldob, float measure, float u) {
-  ldob->dt = DWT_GetDeltaT((uint32_t *)ldob->DWT_CNT);
+float LDOB_Calculate(LDOB_t *ldob, float measure, float u, float dt_s) {
+  if (ldob == NULL || dt_s <= 0.0f) {
+    return 0.0f;
+  }
+  ldob->dt = dt_s;
 
   ldob->Measure = measure;
 
@@ -610,10 +624,13 @@ void TD_Init(TD_t *td, float r, float h0) {
   td->last_dx = 0;
   td->last_ddx = 0;
 }
-float TD_Calculate(TD_t *td, float input) {
+float TD_Calculate(TD_t *td, float input, float dt_s) {
   static float d, a0, y, a1, a2, a, fhan;
 
-  td->dt = DWT_GetDeltaT((uint32_t *)td->DWT_CNT);
+  if (td == NULL || dt_s <= 0.0f) {
+    return 0.0f;
+  }
+  td->dt = dt_s;
 
   if (td->dt > 0.5f)
     return 0;
@@ -623,7 +640,7 @@ float TD_Calculate(TD_t *td, float input) {
   d = td->r * td->h0 * td->h0;
   a0 = td->dx * td->h0;
   y = td->x - td->Input + a0;
-  a1 = sqrt(d * (d + 8 * abs(y)));
+  a1 = sqrtf(d * (d + 8.0f * fabsf(y)));
   a2 = a0 + sign(y) * (a1 - d) / 2;
   a = (a0 + y) * (sign(y + d) - sign(y - d)) / 2 +
       a2 * (1 - (sign(y + d) - sign(y - d)) / 2);

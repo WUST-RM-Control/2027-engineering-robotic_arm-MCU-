@@ -305,4 +305,10 @@ static inline int joint_submit_MIT(joint_mit_t *jm) {
                              jm->cmd.kp_mit, jm->cmd.kd_mit, jm->cmd.tau_ff);
 }
 
+/* DWT 计时兼容包装（自 common/PID.c 迁出，保持 common 层零硬件依赖） */
+void PID_Position_Calculate(PID_Struct_TypeDef *PID_Struct, float Target,
+                            float Feedback);
+void PID_Incress_Calculate(PID_Struct_TypeDef *PID_Struct, float Target,
+                           float Feedback);
+
 #endif

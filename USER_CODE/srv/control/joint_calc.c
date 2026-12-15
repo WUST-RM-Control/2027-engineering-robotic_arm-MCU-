@@ -3,6 +3,18 @@
 #include <math.h>
 #include <string.h>
 
+void PID_Position_Calculate(PID_Struct_TypeDef *PID_Struct, float Target,
+                            float Feedback) {
+  float dt = DWT_GetDeltaT(&PID_Struct->DWT_Count);
+  PID_Position_Calculate_Dt(PID_Struct, Target, Feedback, dt);
+}
+
+void PID_Incress_Calculate(PID_Struct_TypeDef *PID_Struct, float Target,
+                           float Feedback) {
+  float dt = DWT_GetDeltaT(&PID_Struct->DWT_Count);
+  PID_Incress_Calculate_Dt(PID_Struct, Target, Feedback, dt);
+}
+
 static void joint_latch_feedback_fields(const motor_device_t *dev,
                                         const float *position_fb,
                                         joint_feedback_t *fb,

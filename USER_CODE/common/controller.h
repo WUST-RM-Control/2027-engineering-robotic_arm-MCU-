@@ -14,23 +14,13 @@
 #ifndef _CONTROLLER_H
 #define _CONTROLLER_H
 
-#include "DWT.h"
-#include "main.h"
-#include "stdint.h"
-#include "stdlib.h"
-#include "string.h"
-#include "user_lib.h"
+#include "math_utils.h"
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
 
 #ifndef abs
 #define abs(x) ((x > 0) ? x : -x)
-#endif
-
-#ifndef user_malloc
-#ifdef _CMSIS_OS_H
-#define user_malloc pvPortMalloc
-#else
-#define user_malloc malloc
-#endif
 #endif
 
 /******************************** FUZZY PID **********************************/
@@ -42,7 +32,7 @@
 #define PM 2
 #define PB 3
 
-typedef __PACKED_STRUCT {
+typedef struct {
   float KpFuzzy;
   float KiFuzzy;
   float KdFuzzy;
@@ -72,7 +62,7 @@ void Fuzzy_Rule_Init(FuzzyRule_t *fuzzyRule, float (*fuzzyRuleKp)[7],
                      float kpRatio, float kiRatio, float kdRatio, float eStep,
                      float ecStep);
 void Fuzzy_Rule_Implementation(FuzzyRule_t *fuzzyRule, float measure,
-                               float ref);
+                               float ref, float dt_s);
 
 /******************************* PID CONTROL *********************************/
 typedef enum pid_Improvement_e {
@@ -155,10 +145,11 @@ void INS_PID_Init(PID_t *pid, float max_out, float intergral_limit,
                   uint16_t ols_order,
 
                   uint8_t improve);
-float INS_PID_Position_Calculate(PID_t *pid, float measure, float ref);
+float INS_PID_Position_Calculate(PID_t *pid, float measure, float ref,
+                                 float dt_s);
 
 /*************************** FEEDFORWARD CONTROL *****************************/
-typedef __PACKED_STRUCT {
+typedef struct {
   float c[3]; // G(s) = 1/(c2s^2 + c1s + c0)
 
   float Ref;
@@ -188,11 +179,11 @@ Feedforward_t;
 void Feedforward_Init(Feedforward_t *ffc, float max_out, float *c, float lpf_rc,
                       uint16_t ref_dot_ols_order, uint16_t ref_ddot_ols_order);
 
-float Feedforward_Calculate(Feedforward_t *ffc, float ref);
+float Feedforward_Calculate(Feedforward_t *ffc, float ref, float dt_s);
 
 /************************* LINEAR DISTURBANCE OBSERVER
  * *************************/
-typedef __PACKED_STRUCT {
+typedef struct {
   float c[3]; // G(s) = 1/(c2s^2 + c1s + c0)
 
   float Measure;
@@ -227,11 +218,11 @@ void LDOB_Init(LDOB_t *ldob, float max_d, float deadband, float *c,
                float lpf_rc, uint16_t measure_dot_ols_order,
                uint16_t measure_ddot_ols_order);
 
-float LDOB_Calculate(LDOB_t *ldob, float measure, float u);
+float LDOB_Calculate(LDOB_t *ldob, float measure, float u, float dt_s);
 
 /*************************** Tracking Differentiator
  * ***************************/
-typedef __PACKED_STRUCT {
+typedef struct {
   float Input;
 
   float h0;
@@ -250,6 +241,6 @@ typedef __PACKED_STRUCT {
 TD_t;
 
 void TD_Init(TD_t *td, float r, float h0);
-float TD_Calculate(TD_t *td, float input);
+float TD_Calculate(TD_t *td, float input, float dt_s);
 
 #endif

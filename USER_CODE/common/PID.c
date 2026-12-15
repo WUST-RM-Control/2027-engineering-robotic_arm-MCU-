@@ -5,26 +5,28 @@
 //=====================================================================================
 
 #include "PID.h"
-#include "DWT.h"
 #include <math.h>
 #include <string.h>
 
 /**
- * @brief PID前馈位置式计算
+ * @brief PID前馈位置式计算（显式传入步长 dt_s，零硬件依赖）
  *
- * @param PID数据结构体
+ * @param PID_Struct PID数据结构体
+ * @param Target     目标值
+ * @param Feedback   反馈值
+ * @param dt_s       控制周期（秒）
  */
-void PID_Position_Calculate(PID_Struct_TypeDef *PID_Struct, float Target, float Feedback)
-{ 
+void PID_Position_Calculate_Dt(PID_Struct_TypeDef *PID_Struct, float Target,
+                               float Feedback, float dt_s)
+{
     /*===| 赋值+输入低通滤波 |===*/
     PID_Struct->Target = PID_Struct->Targer_LowPass_K * Target + (1 - PID_Struct->Targer_LowPass_K) * PID_Struct->Target_Last;
     PID_Struct->Feedback = Feedback;
-    
+
 	/*===| 计算误差 |===*/
 	PID_Struct->Error = PID_Struct->Target - PID_Struct->Feedback;
-    
-    float dt = DWT_GetDeltaT(&PID_Struct->DWT_Count);
-    PID_Struct->Dt = (isfinite(dt) && dt > 0.0f) ? dt : 0.0f;
+
+    PID_Struct->Dt = (isfinite(dt_s) && dt_s > 0.0f) ? dt_s : 0.0f;
     /* 积分和微分均以秒为时间基准。 */
     /*===| 计算各部分输出 |===*/
     PID_Struct->K_Output =  PID_Struct->Kp * PID_Struct->Error;
@@ -64,20 +66,23 @@ void PID_Position_Calculate(PID_Struct_TypeDef *PID_Struct, float Target, float 
 }
 
 /**
- * @brief PID增量式计算
+ * @brief PID增量式计算（显式传入步长 dt_s，零硬件依赖）
  *
- * @param PID数据结构体
+ * @param PID_Struct PID数据结构体
+ * @param Target     目标值
+ * @param Feedback   反馈值
+ * @param dt_s       控制周期（秒）
  */
-void PID_Incress_Calculate(PID_Struct_TypeDef *PID_Struct, float Target, float Feedback)
-{ 
+void PID_Incress_Calculate_Dt(PID_Struct_TypeDef *PID_Struct, float Target,
+                              float Feedback, float dt_s)
+{
 	/*===| 计算误差 |===*/
     PID_Struct->Error_Last_Last = PID_Struct->Error_Last;
     PID_Struct->Error_Last = PID_Struct->Error;
 	PID_Struct->Error = Target - Feedback;
-    
+
     /*===| 计算各部分输出 |===*/
-    float dt = DWT_GetDeltaT(&PID_Struct->DWT_Count);
-    PID_Struct->Dt = (isfinite(dt) && dt > 0.0f) ? dt : 0.0f;
+    PID_Struct->Dt = (isfinite(dt_s) && dt_s > 0.0f) ? dt_s : 0.0f;
     float derivative = PID_Struct->Dt > 0.0f ? (PID_Struct->Error - PID_Struct->Error_Last) / PID_Struct->Dt : 0.0f;
     PID_Struct->Output += PID_Struct->Kp * (PID_Struct->Error - PID_Struct->Error_Last)
                         + PID_Struct->Ki * PID_Struct->Error * PID_Struct->Dt

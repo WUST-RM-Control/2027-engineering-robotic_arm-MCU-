@@ -5,7 +5,8 @@
 
 #include "Remote_Control.h"
 #include "CRC8_CRC16.h"
-#include "comm_os.h"
+#include "osal.h"
+#include <string.h>
 
 /* 主遥控源（USART1 SBUS）活跃保持窗：在此时间内忽略图传 0xA9 0x53 覆盖 */
 #define REMOTE_SBUS_HOLD_MS 200U
@@ -107,9 +108,9 @@ static void remote_decode_sbus_to_snapshot(const uint8_t *DataBuff,
 }
 
 static void remote_commit_snapshot(const Remote_StructTypeDef *snapshot) {
-  uint32_t primask = comm_os_irq_save();
+  uint32_t primask = osal_irq_save();
   memcpy(&Remote, snapshot, sizeof(Remote));
-  comm_os_irq_restore(primask);
+  osal_irq_restore(primask);
 }
 
 /**
@@ -170,10 +171,10 @@ void Remote_Rx_CallBack(uint8_t *DataBuff) {
     snapshot.Keyboard_V = !!(raw.key2 & 0x40U);
     snapshot.Keyboard_B = !!(raw.key2 & 0x80U);
 
-    uint32_t primask = comm_os_irq_save();
+    uint32_t primask = osal_irq_save();
     remote_rawdata = raw;
     memcpy(&Remote, &snapshot, sizeof(Remote));
-    comm_os_irq_restore(primask);
+    osal_irq_restore(primask);
   }
 }
 
@@ -190,18 +191,18 @@ static void remote_clear_locked(uint16_t ticker) {
  * @brief 断链清理：把遥控数据清成"未连接、C 档（停机）、无任何输入"
  */
 void Remote_Clear(void) {
-  uint32_t primask = comm_os_irq_save();
+  uint32_t primask = osal_irq_save();
 
   uint16_t ticker = Remote.Remote_GetData_Ticker;
   if (ticker != 0U) {
     remote_clear_locked(ticker);
   }
 
-  comm_os_irq_restore(primask);
+  osal_irq_restore(primask);
 }
 
 uint8_t Remote_Watchdog_Step(uint16_t timeout_ticks) {
-  uint32_t primask = comm_os_irq_save();
+  uint32_t primask = osal_irq_save();
 
   if (Remote.Remote_GetData_Ticker < timeout_ticks) {
     Remote.Remote_GetData_Ticker++;
@@ -212,7 +213,7 @@ uint8_t Remote_Watchdog_Step(uint16_t timeout_ticks) {
     remote_clear_locked(Remote.Remote_GetData_Ticker);
   }
 
-  comm_os_irq_restore(primask);
+  osal_irq_restore(primask);
   return timed_out;
 }
 
@@ -220,11 +221,11 @@ uint8_t Remote_Watchdog_Step(uint16_t timeout_ticks) {
 void Remote_Save_Last_Data(void) {
   Remote_Last.If_Remote_Data_New = 1;
   while (Remote_Last.If_Remote_Data_New == 1) {
-    osDelay(1);
+    osal_delay_ms(1);
   }
-  uint32_t primask = comm_os_irq_save();
+  uint32_t primask = osal_irq_save();
   memcpy(&Remote_Last, &Remote, sizeof(Remote_StructTypeDef));
-  comm_os_irq_restore(primask);
+  osal_irq_restore(primask);
 }
 
 int Remote_Validate_SBUS_18B(const uint8_t *DataBuff) {

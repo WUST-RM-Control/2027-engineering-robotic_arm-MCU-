@@ -63,6 +63,10 @@ typedef struct {
   uint8_t valid;
 } joint_diag_submit_t;
 
+/* 诊断数据流非阻塞输出回调：返回 0 表示已接收并开始发送，非 0 表示通道忙或未就绪 */
+typedef uint8_t (*joint_diag_output_fn_t)(const uint8_t *data, uint16_t len,
+                                          void *user_ctx);
+
 typedef struct {
   uint64_t elapsed_cycles;
   uint32_t begin_cycle, last_cycle, frame, drop;
@@ -71,6 +75,8 @@ typedef struct {
   joint_diag_submit_t clap_submit;                   /* 夹爪轴 Clap 下发快照 */
   uint8_t clock_started, fill, pending, cycle_active;
   uint8_t buffers[2][JOINT_DIAG_FRAME_BYTES];
+  joint_diag_output_fn_t output_fn;
+  void *output_ctx;
 } joint_diag_log_t;
 
 typedef struct {
@@ -86,7 +92,10 @@ typedef struct {
 
 /* 仅单个控制任务调用。Begin 在采样拍（500 Hz）启动记录；奇数 1 kHz 拍的 Submit
  * 照常执行 motor_set_value 但不覆盖采样快照；End 只在 Begin 激活拍尝试一次非阻塞发送。
- * USB 无复制，双缓冲在发送完成前不重写；忙时保留一帧并计数丢帧。 */
+ * 输出回调零拷贝使用双缓冲，在下次回调返回 0 前不重写该缓冲；忙时保留一帧并计数丢帧。 */
+void Joint_Diag_Log_Set_Output(joint_diag_log_t *log,
+                               joint_diag_output_fn_t output_fn,
+                               void *user_ctx);
 void Joint_Diag_Log_Begin(joint_diag_log_t *log);
 /* 进入新示教 episode 时清零累计丢帧计数，避免开机空闲饱和误杀后续审计。 */
 void Joint_Diag_Log_Reset_Drop(joint_diag_log_t *log);

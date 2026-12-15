@@ -1,7 +1,8 @@
 #ifndef __PID__
 #define __PID__
 
-#include "main.h"
+#include <stddef.h>
+#include <stdint.h>
 
 
 /*===| PID结构体定义 |===*/
@@ -40,8 +41,11 @@ typedef struct
 void PID_Init(PID_Struct_TypeDef *PID_Struct, float Kp, float Ki, float Kd, float Kf, float I_Output_Max, float Output_Max);
 void PID_Set_AntiWindup(PID_Struct_TypeDef *PID_Struct, uint8_t enabled);
 
-void PID_Position_Calculate(PID_Struct_TypeDef *PID_Struct, float Target, float Feedback);
-void PID_Incress_Calculate(PID_Struct_TypeDef *PID_Struct, float Target, float Feedback);
+/* 显式传入 dt_s 的纯净计算入口（common 层不依赖 DWT 硬件定时器） */
+void PID_Position_Calculate_Dt(PID_Struct_TypeDef *PID_Struct, float Target,
+                               float Feedback, float dt_s);
+void PID_Incress_Calculate_Dt(PID_Struct_TypeDef *PID_Struct, float Target,
+                              float Feedback, float dt_s);
 
 /* 连续光滑非线性有界积分器（Kelly 有界误差积分，供混合 MIT 外环慢速消静差）：
  *   phi(e) = e / (1 + (e / E0)^2)

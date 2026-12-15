@@ -22,18 +22,22 @@
 //=====================================================================================
 
 #include "CAN_Driver.h"
-#include "Define.h"
 #include "RingBuffer.h"
-#include "cmsis_os2.h"
 #include "fdcan.h"
 
-/*===| 队列深度（必须是 2 的幂）、恢复退避与任务通知位 |===*/
+/*===| 队列深度（必须是 2 的幂）、恢复退避与 RX 分发回调上限 |===*/
 #define CAN_TX_QUEUE_DEPTH 64U
 #define CAN_BUS_COUNT 3U
-#define CAN_FLAG_TX_WAKEUP 0x01U
-#define CAN_FLAG_BUS_RECOVER 0x02U
 #define CAN_RECOVER_COOLDOWN_MS 25U
-#define CAN_RECOVER_POLL_TICKS 5U /* 1 kHz tick 下 5 ms 冷却重试等待 */
+#define CAN_RX_HANDLER_MAX 4U
+
+typedef struct {
+  can_rx_handler_t handler;
+  void *user_ctx;
+} can_rx_slot_t;
+
+static can_rx_slot_t s_rx_handlers[CAN_RX_HANDLER_MAX];
+static uint8_t s_rx_handler_count = 0U;
 
 /*===| 每条 FDCAN 一个软件发送队列 |===*/
 RING_BUFFER_DEFINE(s_can1_tx, can_tx_msg_t, CAN_TX_QUEUE_DEPTH);
@@ -60,8 +64,45 @@ static can_bus_tx_t s_can_buses[CAN_BUS_COUNT] = {
 
 can_bus_diag_t g_can_bus_diag[CAN_BUS_COUNT];
 
-/* CAN_TX 任务句柄：app_freertos.c 创建，CAN_Driver 用它发通知 */
-extern osThreadId_t CAN_TXHandle;
+/* CAN_TX 任务句柄：由 application/sys_tasks/can_tx_task.c 启动后经 CAN_BindTxTask() 绑定 */
+static volatile osal_thread_t s_can_tx_task = NULL;
+
+void CAN_BindTxTask(osal_thread_t task) { s_can_tx_task = task; }
+
+int CAN_RegisterRxHandler(can_rx_handler_t handler, void *user_ctx) {
+  if (handler == NULL) {
+    return -1;
+  }
+
+  uint32_t primask = osal_irq_save();
+  for (uint8_t i = 0U; i < s_rx_handler_count; i++) {
+    if (s_rx_handlers[i].handler == handler &&
+        s_rx_handlers[i].user_ctx == user_ctx) {
+      osal_irq_restore(primask);
+      return 0;
+    }
+  }
+  if (s_rx_handler_count >= CAN_RX_HANDLER_MAX) {
+    osal_irq_restore(primask);
+    return -1;
+  }
+  s_rx_handlers[s_rx_handler_count].handler = handler;
+  s_rx_handlers[s_rx_handler_count].user_ctx = user_ctx;
+  s_rx_handler_count++;
+  osal_irq_restore(primask);
+  return 0;
+}
+
+void CAN_DispatchRx_FromISR(FDCAN_HandleTypeDef *hfdcan, uint16_t std_id,
+                            const uint8_t *data) {
+  uint8_t count = s_rx_handler_count;
+  for (uint8_t i = 0U; i < count; i++) {
+    can_rx_handler_t fn = s_rx_handlers[i].handler;
+    if (fn != NULL) {
+      fn(hfdcan, std_id, data, s_rx_handlers[i].user_ctx);
+    }
+  }
+}
 
 static int8_t CAN_FindBusIndex(const FDCAN_HandleTypeDef *hfdcan) {
   if (hfdcan == NULL)
@@ -78,15 +119,10 @@ static int8_t CAN_FindBusIndex(const FDCAN_HandleTypeDef *hfdcan) {
  *      队满时入队方还要挪读指针，和 CAN_TX_Task 出队冲突。临界区只包住
  *      一帧（十几字节）的拷贝，关中断时间很短。用 PRIMASK 保存/恢复，
  *      可以嵌套，调度器启动前调用也安全 */
-static inline uint32_t CAN_EnterCritical(void) {
-  uint32_t primask = __get_PRIMASK();
-  __disable_irq();
-  return primask;
-}
+static inline uint32_t CAN_EnterCritical(void) { return osal_irq_save(); }
 
 static inline void CAN_ExitCritical(uint32_t primask) {
-  if (primask == 0U)
-    __enable_irq();
+  osal_irq_restore(primask);
 }
 
 static void CAN_SampleBusRegs(can_bus_diag_t *diag,
@@ -149,20 +185,20 @@ void CAN_Send_Data(FDCAN_HandleTypeDef *hfdcan, uint16_t ID, uint8_t *TX_Data) {
 
   CAN_ExitCritical(primask);
 
-  /* 唤醒发送任务；任务还没创建时 osThreadFlagsSet 会返回错误，忽略 */
-  if (was_empty != 0U && CAN_TXHandle != NULL)
-    (void)osThreadFlagsSet(CAN_TXHandle, CAN_FLAG_TX_WAKEUP);
+  /* 唤醒发送任务；任务尚未绑定时忽略 */
+  if (was_empty != 0U && s_can_tx_task != NULL)
+    (void)osal_flag_set(s_can_tx_task, CAN_FLAG_TX_WAKEUP);
 }
 
 /**
  * @brief TX FIFO 空中断：硬件 FIFO 全部发完，可以往里塞新数据
- * @note  ISR 上下文：osThreadFlagsSet 内部走 xTaskNotifyFromISR +
+ * @note  ISR 上下文：osal_flag_set_from_isr 内部走 xTaskNotifyFromISR +
  *        portYIELD_FROM_ISR，安全
  */
 void HAL_FDCAN_TxFifoEmptyCallback(FDCAN_HandleTypeDef *hfdcan) {
   (void)hfdcan;
-  if (CAN_TXHandle != NULL)
-    (void)osThreadFlagsSet(CAN_TXHandle, CAN_FLAG_TX_WAKEUP);
+  if (s_can_tx_task != NULL)
+    (void)osal_flag_set_from_isr(s_can_tx_task, CAN_FLAG_TX_WAKEUP);
 }
 
 void CAN_Request_Bus_Recover_FromISR(FDCAN_HandleTypeDef *hfdcan) {
@@ -176,8 +212,8 @@ void CAN_Request_Bus_Recover_FromISR(FDCAN_HandleTypeDef *hfdcan) {
   g_can_bus_diag[idx].recover_req_count++;
   CAN_ExitCritical(primask);
 
-  if (CAN_TXHandle != NULL)
-    (void)osThreadFlagsSet(CAN_TXHandle, CAN_FLAG_BUS_RECOVER);
+  if (s_can_tx_task != NULL)
+    (void)osal_flag_set_from_isr(s_can_tx_task, CAN_FLAG_BUS_RECOVER);
 }
 
 void CAN_Record_Rx_Frames_FromISR(FDCAN_HandleTypeDef *hfdcan, uint32_t frames,
@@ -211,9 +247,9 @@ void CAN_Handle_ErrorStatus_FromISR(FDCAN_HandleTypeDef *hfdcan,
       /* 进入 Bus-Off：硬件已置 CCCR.INIT=1，调度对应总线在任务上下文复位 */
       diag->bus_off_count++;
       CAN_Request_Bus_Recover_FromISR(hfdcan);
-    } else if (CAN_TXHandle != NULL) {
+    } else if (s_can_tx_task != NULL) {
       /* 完成 128×11 隐性位脱离 Bus-Off 后唤醒发送任务继续排水 */
-      (void)osThreadFlagsSet(CAN_TXHandle, CAN_FLAG_TX_WAKEUP);
+      (void)osal_flag_set_from_isr(s_can_tx_task, CAN_FLAG_TX_WAKEUP);
     }
   }
 }
@@ -333,7 +369,7 @@ int CAN_Recover_Bus(FDCAN_HandleTypeDef *hfdcan) {
   return -1;
 }
 
-static uint8_t CAN_ProcessPendingRecovery(void) {
+uint8_t CAN_ProcessPendingRecovery(void) {
   uint8_t busy_pending = 0U;
 
   for (uint8_t i = 0; i < CAN_BUS_COUNT; i++) {
@@ -449,24 +485,7 @@ static uint8_t CAN_TX_Drain(void) {
  */
 void CAN_TX_Flush(void) { (void)CAN_TX_Drain(); }
 
-/**
- * @brief CAN 发送任务：先处理异常总线恢复请求，再尽量排空三条总线的发送队列；
- *        若一条都发不出去则阻塞等唤醒
- */
-void CAN_TX_Task(void *argument) {
-  (void)argument;
-
-  for (;;) {
-    uint8_t recover_waiting = CAN_ProcessPendingRecovery();
-    if (CAN_TX_Drain() == 0U) {
-      /* 冷却期内的总线恢复请求用短超时兜底重试，避免丢唤醒后卡死 */
-      uint32_t timeout =
-          (recover_waiting != 0U) ? CAN_RECOVER_POLL_TICKS : osWaitForever;
-      (void)osThreadFlagsWait(CAN_FLAG_TX_WAKEUP | CAN_FLAG_BUS_RECOVER,
-                              osFlagsWaitAny, timeout);
-    }
-  }
-}
+uint8_t CAN_TxDrainOnce(void) { return CAN_TX_Drain(); }
 
 void CAN_Init(void) {
   static void *const s_queue_bufs[CAN_BUS_COUNT] = {

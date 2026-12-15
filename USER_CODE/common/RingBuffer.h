@@ -1,7 +1,8 @@
 #ifndef __RING_BUFFER_H__
 #define __RING_BUFFER_H__
 
-#include "main.h"
+#include <stddef.h>
+#include <stdint.h>
 
 /*
  * 环形缓冲区（Linux kfifo 风格）——单生产者/单消费者无锁安全

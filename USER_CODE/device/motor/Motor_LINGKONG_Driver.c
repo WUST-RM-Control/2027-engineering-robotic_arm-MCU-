@@ -523,12 +523,23 @@ static int Motor_LK_Ops_Recover(motor_device_t *dev) {
   return finished;
 }
 
+static int Motor_LK_Ops_OnLost(motor_device_t *dev, uint8_t notify_ready) {
+  if (dev == NULL)
+    return 1;
+  if (notify_ready == 0U) {
+    dev->data.If_Online = 0U;
+    return 1;
+  }
+  return Motor_LK_Mark_Recovery_Pending(dev);
+}
+
 static const motor_ops_t s_lk_ops = {
     .enable = Motor_LK_Ops_Enable,
     .disable = Motor_LK_Ops_Disable,
     .clear = Motor_LK_Ops_Clear,
     .set_zero = motor_set_current_zero,
     .recover = Motor_LK_Ops_Recover,
+    .on_lost = Motor_LK_Ops_OnLost,
     .storage_data = Motor_LK_Ops_StorageData,
     .set_value = Motor_LK_Ops_SetValue,
 };
@@ -607,6 +618,7 @@ motor_driver_t Motor_LK_MG8010_Driver = {
 motor_driver_t Motor_LK_MG4010E_Driver = {
     .name = "lingkong_mg4010e",
     .type_id = MOTOR_TYPE_LK_MG4010E,
+    .err_lost_limit = 4U, /* MG4010E 2ms 收发，连续 4 次 5ms 轮询（约 20ms）判失联 */
     .ops = &s_lk_ops,
     .probe = Motor_LK_Probe,
     .remove = NULL,

@@ -34,14 +34,6 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "Buzzer/Buzzer_init.h"
-#include "CAN_Driver.h"
-#include "DWT.h"
-#include "Define.h"
-#include "Motor_DAMIAO_Driver.h"
-#include "error_core.h"
-#include "gpio_exti.h"
-#include "motor_init.h"
 
 /* USER CODE END Includes */
 
@@ -63,23 +55,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-extern int32_t ecoder_count; /* USER_CODE/INT/gpio_exti.c */
 
-/* 达妙电机（hfdcan1 / 控制 0x008 / 反馈 0x006）的声明在 motor_init.c
-   的设备表里， 总线、收发 ID、限幅都由框架统一持有，这里不再重复一份 */
-
-/* 0=待机不发 CAN，1=按键触发后开始发送 */
-static uint8_t key_run_state = 0;
-static uint8_t key_stable = 1; /* 消抖后的稳定电平，1=松开 */
-static uint8_t key_last_stable = 1;
-static uint16_t key_debounce_cnt = 0;
-#define KEY_DEBOUNCE_MS 20U /* 连续稳定 20ms 才确认 */
-
-/* 联调观察量：没有串口输出，用调试器 watch 这几个变量看收发状态 */
-volatile uint8_t dm_bus_on = 0; /* 1=已发使能帧，MIT 帧在持续下发 */
-volatile uint32_t dm_tx_frames = 0; /* 已下发的 MIT 控制帧数 */
-volatile uint8_t dm_online = 0; /* 镜像 dev->data.if_online（收到反馈=1） */
-volatile float dm_torque_fb = 0.0f; /* 镜像 dev->data.torque[N·m] */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -105,6 +81,11 @@ int main(void)
   /* USER CODE BEGIN 1 */
 
   /* USER CODE END 1 */
+
+  /* Enable the CPU Cache */
+
+  /* Enable I-Cache---------------------------------------------------------*/
+  SCB_EnableICache();
 
   /* MCU Configuration--------------------------------------------------------*/
 
@@ -150,15 +131,6 @@ int main(void)
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
 
-  motor_init(); /* 注册驱动 -> 注册设备 -> 匹配(probe) -> 型号参数 -> 分组 */
-  error_core_init(); /* 按设备数量建错误监控表（要在 CAN 收中断打开之前） */
-  Buzzer_Init(); /* 初始化蜂鸣器 */
-  Buzzer_Set_SoundEffect(Buzzer_SoundEffect_SystemStart);
-  CAN_Init();
-  DWT_Init(System_Fequency); /* CPU 480 MHz */
-
-  /* 进入 ThreadX（暂不启用，先跑裸机 while 简易任务） */
-  /* tx_kernel_enter(); */
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -177,57 +149,6 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    /* Key_Pin 低有效：消抖后下降沿翻转发送态（按一下开/关） */
-    {
-      uint8_t key_raw = 0;
-
-      if (key_raw == key_stable) {
-        key_debounce_cnt = 0;
-      } else {
-        key_debounce_cnt++;
-        if (key_debounce_cnt >= KEY_DEBOUNCE_MS) {
-          key_stable = key_raw;
-          key_debounce_cnt = 0;
-        }
-      }
-
-      /* 稳定后的下降沿：松开->按下，翻转一次 */
-      if (key_last_stable == 1 && key_stable == 0) {
-        key_run_state ^= 1;
-      }
-      key_last_stable = key_stable;
-    }
-
-    /* 框架 tick：1ms 一次，喂在线检测与"值没变也定期重发"兜底 */
-    motor_ticker_update();
-
-    /* 按键状态翻转时才使能/失能云台组（达妙使能帧走 dev->tx_id） */
-    if (key_run_state != dm_bus_on) {
-      if (key_run_state) {
-        motor_enable_all(MOTOR_GROUP_GIMBAL);
-        dm_bus_on = 1;
-      } else {
-        motor_disable_all(MOTOR_GROUP_GIMBAL);
-        dm_bus_on = 0;
-      }
-    }
-
-    /* 控制环：达妙单机在 motor_set_value() 里直接发 MIT 帧 */
-    {
-      motor_device_t *dm = &g_motor_devices[MOTOR_IDX_DM_TEST];
-
-      if (dm_bus_on) {
-        motor_set_value(dm, 0.0f); /* 联调只验证收发，力矩给 0 */
-        motor_commit_all(
-            MOTOR_GROUP_GIMBAL); /* 一帧多机驱动（大疆/一拖四）在此下发 */
-        dm_tx_frames++;
-      }
-
-      dm_online = dm->data.if_online;
-      dm_torque_fb = dm->data.torque;
-    }
-
-    DWT_Delay(0.001f); /* 1 ms */
   }
   /* USER CODE END 3 */
 }

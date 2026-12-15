@@ -1,4 +1,5 @@
 #include "RingBuffer.h"
+#include <stdatomic.h>
 #include <string.h>
 
 /* ── 内部辅助: 最大元素数必须是 2 的幂 ── */
@@ -71,7 +72,7 @@ uint8_t RingBuffer_Write(RingBuffer_t *rb, const void *src, uint32_t count) {
    * 单生产者场景: 先写数据再更新索引, 消费者看到新索引时数据已就绪
    * 等效于 Linux kfifo 的 smp_wmb() + 索引更新
    */
-  __DMB();
+  atomic_thread_fence(memory_order_release);
   rb->writeIdx += count;
   return RB_OK;
 }
@@ -96,7 +97,7 @@ uint8_t RingBuffer_WriteFromISR(RingBuffer_t *rb, const void *src,
     memcpy(buf, (const uint8_t *)src + first, len - first);
   }
 
-  __DMB();
+  atomic_thread_fence(memory_order_release);
   rb->writeIdx += count;
   return RB_OK;
 }
@@ -126,7 +127,7 @@ uint8_t RingBuffer_Read(RingBuffer_t *rb, void *dst, uint32_t count) {
   /*
    * 单消费者场景: 先读走数据再更新索引, 生产者看到新索引时空间已释放
    */
-  __DMB();
+  atomic_thread_fence(memory_order_release);
   rb->readIdx += count;
   return RB_OK;
 }
@@ -175,6 +176,6 @@ uint8_t RingBuffer_Peek(RingBuffer_t *rb, void *dst, uint32_t count) {
 void RingBuffer_Skip(RingBuffer_t *rb, uint32_t count) {
   if (!rb || !count || RingBuffer_Count(rb) < count)
     return;
-  __DMB();
+  atomic_thread_fence(memory_order_release);
   rb->readIdx += count;
 }

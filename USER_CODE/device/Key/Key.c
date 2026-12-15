@@ -1,11 +1,21 @@
 #include "Key.h"
-#include "Function.h"
+#include "math_utils.h"
 
 Key_Data_StructTypeDef Key_Data;
 
+static GPIO_TypeDef *s_key_port = USER_Key_GPIO_Port;
+static uint16_t s_key_pin = USER_Key_Pin;
+
+void Key_BindPin(GPIO_TypeDef *port, uint16_t pin) {
+  if (port != NULL && pin != 0U) {
+    s_key_port = port;
+    s_key_pin = pin;
+  }
+}
+
 void Key_Scan_Task(void) // 10ms
 {
-  Key_Data.Pin_Now = HAL_GPIO_ReadPin(Key_GPIO_Port, Key_Pin);
+  Key_Data.Pin_Now = HAL_GPIO_ReadPin(s_key_port, s_key_pin);
 
   if (Key_Data.Pin_Now == 0 && Key_Data.Pin_Last == 1) {
     //按下瞬间

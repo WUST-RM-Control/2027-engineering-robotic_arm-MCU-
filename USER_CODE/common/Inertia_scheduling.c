@@ -267,7 +267,7 @@ float Inertia_Sched_Step_PID(const Inertia_Sched_Params_TypeDef *params,
   speed_pid->Anti_Windup = (anti_windup != 0U) ? 1U : 0U;
   if (Inertia_Sched_Update(params, state, j_link, dt_s) == 0)
     (void)Inertia_Sched_Apply_PID(state, speed_pid);
-  PID_Position_Calculate(speed_pid, target_rad_s, feedback_rad_s);
+  PID_Position_Calculate_Dt(speed_pid, target_rad_s, feedback_rad_s, dt_s);
   return speed_pid->Output;
 }
 

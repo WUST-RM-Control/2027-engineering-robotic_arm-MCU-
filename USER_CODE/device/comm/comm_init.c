@@ -1,12 +1,11 @@
 #include "comm_init.h"
-#include "Define.h"
 #include "comm_proto_imagelink.h"
 #include "comm_proto_referee.h"
 #include "comm_proto_sbus.h"
 #include "usart.h"
 #include "usb_device.h"
 
-extern USBD_HandleTypeDef hUsbDeviceFS;
+extern USBD_HandleTypeDef hUsbDeviceHS;
 
 /* 硬件 DMA 循环接收缓冲（Stage 2 全串口保持开启 HT+TC+IDLE 流式搬运） */
 static uint8_t s_uart1_dma_buf[64];
@@ -30,13 +29,15 @@ static uint8_t s_uart4_tx_ring[256];
 static uint8_t s_uart5_tx_ring[512];
 static uint8_t s_usb_tx_ring[1024];
 
+/* Phase 0 占位策略：板级串口分配暂不绑定业务端口（hw/rx_dma 保持 NULL，USART_Init 自动跳过启动），
+ * USB 口对齐 H723 实际生成的 hUsbDeviceHS。 */
 comm_port_t g_comm_ports[COMM_PORT_COUNT] = {
     [COMM_PORT_UART1_SBUS] =
         {
             .name = "uart1_sbus",
             .bus_type = COMM_BUS_UART_DMA,
-            .hw = SBUS_UART,
-            .rx_dma = SBUS_UART_DMA,
+            .hw = NULL,
+            .rx_dma = NULL,
             .rx_dma_buf = s_uart1_dma_buf,
             .rx_dma_cap = (uint16_t)sizeof(s_uart1_dma_buf),
             .rx_ring_mem = s_uart1_rx_ring,
@@ -49,8 +50,8 @@ comm_port_t g_comm_ports[COMM_PORT_COUNT] = {
         {
             .name = "uart2_rs485_2",
             .bus_type = COMM_BUS_UART_DMA,
-            .hw = RS485_2_UART,
-            .rx_dma = RS485_2_UART_DMA,
+            .hw = NULL,
+            .rx_dma = NULL,
             .rx_dma_buf = s_uart2_dma_buf,
             .rx_dma_cap = (uint16_t)sizeof(s_uart2_dma_buf),
             .rx_ring_mem = s_uart2_rx_ring,
@@ -63,8 +64,8 @@ comm_port_t g_comm_ports[COMM_PORT_COUNT] = {
         {
             .name = "uart3_rs485_1",
             .bus_type = COMM_BUS_UART_DMA,
-            .hw = RS485_1_UART,
-            .rx_dma = RS485_1_UART_DMA,
+            .hw = NULL,
+            .rx_dma = NULL,
             .rx_dma_buf = s_uart3_dma_buf,
             .rx_dma_cap = (uint16_t)sizeof(s_uart3_dma_buf),
             .rx_ring_mem = s_uart3_rx_ring,
@@ -77,8 +78,8 @@ comm_port_t g_comm_ports[COMM_PORT_COUNT] = {
         {
             .name = "uart4_imagelink",
             .bus_type = COMM_BUS_UART_DMA,
-            .hw = &huart4,
-            .rx_dma = UART4_DMA,
+            .hw = NULL,
+            .rx_dma = NULL,
             .rx_dma_buf = s_uart4_dma_buf,
             .rx_dma_cap = (uint16_t)sizeof(s_uart4_dma_buf),
             .rx_ring_mem = s_uart4_rx_ring,
@@ -91,8 +92,8 @@ comm_port_t g_comm_ports[COMM_PORT_COUNT] = {
         {
             .name = "uart5_referee",
             .bus_type = COMM_BUS_UART_DMA,
-            .hw = &huart5,
-            .rx_dma = UART5_DMA,
+            .hw = NULL,
+            .rx_dma = NULL,
             .rx_dma_buf = s_uart5_dma_buf,
             .rx_dma_cap = (uint16_t)sizeof(s_uart5_dma_buf),
             .rx_ring_mem = s_uart5_rx_ring,
@@ -105,7 +106,7 @@ comm_port_t g_comm_ports[COMM_PORT_COUNT] = {
         {
             .name = "usb_pc",
             .bus_type = COMM_BUS_USB_CDC,
-            .hw = &hUsbDeviceFS,
+            .hw = &hUsbDeviceHS,
             .rx_dma = NULL,
             .rx_dma_buf = NULL,
             .rx_dma_cap = 0U,

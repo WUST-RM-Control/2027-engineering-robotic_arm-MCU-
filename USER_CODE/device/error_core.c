@@ -1,130 +1,185 @@
 //=====================================================================================
-//                                 error_core[错误监控与恢复框架]
+//                                 error_core[通用设备错误监控与恢复框架]
 //
-//      建表 + 状态更新 + 发恢复通知。设计说明见 error_core.h 顶部注释。
-//      文件放在 device/ 下面：它属于设备层（要知道有哪些设备），
-//      应用层只按周期调 error_core_update_all()、按位调 recover_fn。
+//      建表 + 位图调度 + 通用 ops 派发。本文件完全不感知具体外设/电机型号，
+//      所有设备均在板级装配阶段经 error_core_register() 接入。
 //=====================================================================================
 
 #include "error_core.h"
-#include "Motor_LINGKONG_Driver.h"
-#include "motor_core.h"
-#include "motor_init.h"
+#include <stddef.h>
+#include <string.h>
 
-/*===|==================== 一、监控表 ====================|===*/
+/* 恢复任务句柄：由 Error_Deal_Task 启动后写入 */
+osal_thread_t g_recovery_task_handle = NULL;
 
-/* 恢复任务句柄：由 Error_Deal_task 启动时填自己 */
-TaskHandle_t g_recovery_task_handle = NULL;
-
-/**
- * @brief 监控表
- * @note  设备数量 g_motor_device_count 是别的翻译单元里的 const 变量，C 语言
- *        不允许拿它初始化 static 数组（不是常量表达式，C++ 才可以），所以
- *        这里按编译期上限开数组，实际数量在 error_core_init() 里取。
- *        静态存储 → 全 0，初始化前也不会是一堆野指针。
- */
 static error_ctx_t s_error_ctx[ERROR_DEV_MAX];
+static volatile uint32_t s_pending_bitmap[ERROR_BITMAP_WORDS];
 static uint16_t s_error_count = 0U;
 static uint8_t s_error_inited = 0U;
 
-/*===|==================== 二、电机适配层 ====================|===*/
-
-/**
- * @brief 电机设备的恢复入口：error ctx -> motor device -> ops->recover
- * @note  目前 ctx->id 就是 g_motor_devices[] 的下标（建表时就是这么赋的）；
- *        以后接别的设备类型，在这里按类型分派即可
- */
-static int Error_Motor_Recover(error_ctx_t *ctx) {
-  if (ctx == NULL || ctx->id >= g_motor_device_count)
-    return 1; /* 没有对应设备：算完成，别让恢复任务反复自旋 */
-
-  motor_device_t *dev = &g_motor_devices[ctx->id];
-  /* 该型号没实现 recover 时 motor_recover() 返回 -1：同样算完成 */
-  return motor_recover(dev) != 0;
-}
-
-/*===|==================== 三、建表 ====================|===*/
-
 int error_core_init(void) {
-  if (s_error_inited != 0U)
-    return 0; /* 幂等：重复调用直接返回 */
-
-  uint16_t count = g_motor_device_count;
-  if (count > ERROR_DEV_MAX)
-    count = ERROR_DEV_MAX; /* 通知位只有 32 个，多出来的设备不监控 */
-
-  s_error_count = count;
-
-  for (uint16_t i = 0; i < count; i++) {
-    error_ctx_t *ctx = &s_error_ctx[i];
-
-    ctx->id = (uint8_t)i;
-    ctx->state = (uint8_t)ERR_NORMAL;
-    ctx->counter = 0U;
-    /* J7 的 MG4010E 每 2 ms 收发一次，连续 4 次 5 ms 轮询无心跳（约 20 ms）才请求恢复。 */
-    ctx->counter_limit = g_motor_devices[i].type_id == MOTOR_TYPE_LK_MG4010E
-                             ? 4U
-                             : ERROR_COUNT_LIMIT_DEFAULT;
-    /* 消费专用 online_rx_ping，保留 data.If_Online 给控制层与 v4 遥测作持久在线状态。 */
-    ctx->if_online = &g_motor_devices[i].online_rx_ping;
-    ctx->recover_fn = Error_Motor_Recover;
+  if (s_error_inited != 0U) {
+    return 0;
   }
 
-  s_error_inited = 1U;
+  uint32_t primask = osal_irq_save();
+  if (s_error_inited == 0U) {
+    memset(s_error_ctx, 0, sizeof(s_error_ctx));
+    for (uint16_t w = 0U; w < ERROR_BITMAP_WORDS; w++) {
+      s_pending_bitmap[w] = 0U;
+    }
+    s_error_count = 0U;
+    s_error_inited = 1U;
+  }
+  osal_irq_restore(primask);
   return 0;
+}
+
+int error_core_register(const error_node_cfg_t *cfg) {
+  if (cfg == NULL || cfg->if_online == NULL) {
+    return -1;
+  }
+  if (s_error_inited == 0U) {
+    (void)error_core_init();
+  }
+
+  uint32_t primask = osal_irq_save();
+  if (s_error_count >= ERROR_DEV_MAX) {
+    osal_irq_restore(primask);
+    return -1;
+  }
+
+  uint16_t id = s_error_count;
+  error_ctx_t *ctx = &s_error_ctx[id];
+  ctx->id = id;
+  ctx->name = cfg->name;
+  ctx->state = (uint8_t)ERR_NORMAL;
+  ctx->counter = 0U;
+  ctx->counter_limit = (cfg->counter_limit != 0U) ? cfg->counter_limit
+                                                  : ERROR_COUNT_LIMIT_DEFAULT;
+  ctx->if_online = cfg->if_online;
+  ctx->ops = cfg->ops;
+  ctx->user_ctx = cfg->user_ctx;
+  s_error_count++;
+  osal_irq_restore(primask);
+
+  return (int)id;
 }
 
 uint16_t error_core_count(void) { return s_error_count; }
 
 error_ctx_t *error_core_get(uint16_t id) {
-  if (id >= s_error_count)
+  if (id >= s_error_count) {
     return NULL;
+  }
   return &s_error_ctx[id];
 }
 
-/*===|==================== 四、状态更新 ====================|===*/
-
-void error_core_update(error_ctx_t *ctx) {
-  if (ctx == NULL || ctx->if_online == NULL || ctx->recover_fn == NULL)
-    return;
-
-  /* --- 读到 1：这一轮收到过反馈，读到后顺手清零（一次性消费）---
-     清零与接收中断的置 1 之间可能少消费一个刚到的心跳；本轮已按在线处理。 */
-  if (*ctx->if_online != 0U) {
-    *ctx->if_online = 0U;
-    ctx->counter = 0U;
+void error_core_request_recover(uint16_t id) {
+  if (id >= s_error_count) {
     return;
   }
 
-  /* --- 读到 0：累计没收到数据的次数 --- */
-  if (ctx->counter < ctx->counter_limit)
-    ctx->counter++;
+  uint16_t word = (uint16_t)(id >> 5U);
+  uint32_t bit_mask = 1UL << (id & 31U);
 
-  if (ctx->counter < ctx->counter_limit)
+  uint32_t primask = osal_irq_save();
+  s_pending_bitmap[word] |= bit_mask;
+  osal_irq_restore(primask);
+
+  if (g_recovery_task_handle != NULL) {
+    (void)osal_flag_set(g_recovery_task_handle, ERROR_WAKEUP_FLAG);
+  }
+}
+
+void error_core_update(error_ctx_t *ctx) {
+  if (ctx == NULL || ctx->if_online == NULL) {
     return;
+  }
 
-  /* 计数到上限：更新在线状态，按设备的恢复条件决定是否发通知。 */
+  /* 一次性消费在线心跳；仅被动监控（无 recover）的节点恢复心跳后自动回 NORMAL */
+  if (*ctx->if_online != 0U) {
+    *ctx->if_online = 0U;
+    ctx->counter = 0U;
+    if (ctx->ops == NULL || ctx->ops->recover == NULL) {
+      ctx->state = (uint8_t)ERR_NORMAL;
+    }
+    return;
+  }
+
+  if (ctx->counter < ctx->counter_limit) {
+    ctx->counter++;
+  }
+  if (ctx->counter < ctx->counter_limit) {
+    return;
+  }
+
   ctx->counter = 0U;
-  int notify = g_recovery_task_handle != NULL;
-  if (ctx->id < g_motor_device_count &&
-      ctx->if_online == &g_motor_devices[ctx->id].online_rx_ping) {
-    motor_device_t *dev = &g_motor_devices[ctx->id];
-    if (notify && (dev->type_id == MOTOR_TYPE_LK_MG4010E ||
-                   dev->type_id == MOTOR_TYPE_LK_MG6010 ||
-                   dev->type_id == MOTOR_TYPE_LK_MG8010)) {
-      if (!Motor_LK_Mark_Recovery_Pending(dev))
-        return;
-    } else {
-      dev->data.If_Online = 0U;
+  uint8_t notify_ready = (g_recovery_task_handle != NULL) ? 1U : 0U;
+  if (ctx->ops != NULL && ctx->ops->on_lost != NULL) {
+    if (ctx->ops->on_lost(ctx, notify_ready) == 0) {
+      return;
     }
   }
 
   ctx->state = (uint8_t)ERR_LOST;
-  if (notify)
-    xTaskNotify(g_recovery_task_handle, ERROR_NOTIFY_BIT(ctx->id), eSetBits);
+  if (notify_ready != 0U && ctx->ops != NULL && ctx->ops->recover != NULL) {
+    error_core_request_recover(ctx->id);
+  }
 }
 
 void error_core_update_all(void) {
-  for (uint16_t i = 0; i < s_error_count; i++)
+  for (uint16_t i = 0U; i < s_error_count; i++) {
     error_core_update(&s_error_ctx[i]);
+  }
+}
+
+int error_core_deal_pending(void) {
+  uint32_t pending[ERROR_BITMAP_WORDS];
+  uint32_t primask = osal_irq_save();
+  for (uint16_t w = 0U; w < ERROR_BITMAP_WORDS; w++) {
+    pending[w] = s_pending_bitmap[w];
+    s_pending_bitmap[w] = 0U;
+  }
+  osal_irq_restore(primask);
+
+  int more = 0;
+  for (uint16_t w = 0U; w < ERROR_BITMAP_WORDS; w++) {
+    uint32_t bits = pending[w];
+    while (bits != 0U) {
+      uint32_t bit = (uint32_t)__builtin_ctz(bits);
+      bits &= ~(1UL << bit);
+
+      uint16_t id = (uint16_t)((w << 5U) + bit);
+      if (id >= s_error_count) {
+        continue;
+      }
+
+      error_ctx_t *ctx = &s_error_ctx[id];
+      if (ctx->state != (uint8_t)ERR_LOST) {
+        continue;
+      }
+
+      if (ctx->ops == NULL || ctx->ops->recover == NULL) {
+        ctx->state = (uint8_t)ERR_NORMAL;
+        ctx->counter = 0U;
+        continue;
+      }
+
+      if (ctx->ops->recover(ctx) == 1) {
+        ctx->state = (uint8_t)ERR_NORMAL;
+        ctx->counter = 0U;
+        if (ctx->ops->on_recovered != NULL) {
+          ctx->ops->on_recovered(ctx);
+        }
+      } else {
+        uint32_t pm = osal_irq_save();
+        s_pending_bitmap[w] |= (1UL << bit);
+        osal_irq_restore(pm);
+        more = 1;
+      }
+    }
+  }
+
+  return more;
 }

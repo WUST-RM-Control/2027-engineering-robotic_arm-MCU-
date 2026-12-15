@@ -12,7 +12,6 @@
  */
 #ifndef _QUAT_EKF_H
 #define _QUAT_EKF_H
-#include "main.h"
 #include "kalman_filter.h"
 
 

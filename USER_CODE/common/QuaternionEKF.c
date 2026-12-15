@@ -63,8 +63,12 @@ void IMU_QuaternionEKF_Init(float process_noise1, float process_noise2, float me
     QEKF_INS.lambda = lambda;
     QEKF_INS.accLPFcoef = lpf;
 
-    // 初始化矩阵维度信息
-    Kalman_Filter_Init(&QEKF_INS.IMU_QuaternionEKF, 6, 0, 3);
+    // 初始化矩阵维度信息（静态工作区，无堆分配）
+    static float s_qekf_f32_pool[KF_FLOAT_POOL_ELEMS(6, 0, 3)];
+    static uint8_t s_qekf_u8_pool[KF_U8_POOL_ELEMS(3)];
+    (void)Kalman_Filter_Init_Static(&QEKF_INS.IMU_QuaternionEKF, 6, 0, 3,
+                                    s_qekf_f32_pool, KF_FLOAT_POOL_ELEMS(6, 0, 3),
+                                    s_qekf_u8_pool, KF_U8_POOL_ELEMS(3));
     Matrix_Init(&QEKF_INS.ChiSquare, 1, 1, (float *)QEKF_INS.ChiSquare_Data);
 
     // 姿态初始化

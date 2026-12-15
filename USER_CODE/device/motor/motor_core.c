@@ -7,15 +7,42 @@
 #include "CAN_Driver.h"
 #include "DWT.h"
 #include <math.h>
+#include <string.h>
 
-/*===| 全局链表头：驱动表与设备表 |===*/
+/*===| 常数级 RX 查找表参数：二级稀疏页表兼顾 O(1) 中断查找与低 DTCMRAM 占用 |===*/
+#define MOTOR_DEVICE_MAX 64U
+#define MOTOR_CAN_BUS_COUNT 3U
+#define MOTOR_CAN_ID_MAX 2048U    /* 标准 11 位 CAN ID 范围 0x000..0x7FF */
+#define MOTOR_LUT_PAGE_SHIFT 5U   /* 每页 32 个连续标准 ID */
+#define MOTOR_LUT_PAGE_SIZE (1U << MOTOR_LUT_PAGE_SHIFT)
+#define MOTOR_LUT_PAGE_COUNT (MOTOR_CAN_ID_MAX >> MOTOR_LUT_PAGE_SHIFT) /* 64 页 */
+#define MOTOR_LUT_POOL_MAX 24U    /* 最多缓存 24 个活跃 32-ID 块（768 B） */
+#define MOTOR_LUT_EMPTY_DEV 0U    /* 0 表示空槽，1..N 对应 s_device_table[N-1] */
+
+/*===| 全局链表头与查找表：驱动表与设备表 |===*/
 static motor_driver_t *s_driver_head = NULL;
 static motor_driver_t *s_driver_tail = NULL;
 static motor_device_t *s_device_head = NULL;
 static motor_device_t *s_device_tail = NULL;
 
+static motor_device_t *s_device_table[MOTOR_DEVICE_MAX];
+static int8_t s_rx_dir[MOTOR_CAN_BUS_COUNT][MOTOR_LUT_PAGE_COUNT];
+static uint8_t s_rx_pages[MOTOR_LUT_POOL_MAX][MOTOR_LUT_PAGE_SIZE];
+static uint8_t s_rx_page_used = 0U;
+static uint8_t s_rx_lut_fallback = 0U;
+
 static uint16_t s_driver_count = 0;
 static uint16_t s_device_count = 0;
+
+static inline int8_t motor_bus_index(const FDCAN_HandleTypeDef *hfdcan) {
+  if (hfdcan == &hfdcan1)
+    return 0;
+  if (hfdcan == &hfdcan2)
+    return 1;
+  if (hfdcan == &hfdcan3)
+    return 2;
+  return -1;
+}
 
 /*===| 注册期临界区：表只在初始化阶段被写，用关中断保证链表一致 |===*/
 static inline uint32_t motor_enter_critical(void) {
@@ -60,6 +87,10 @@ int motor_device_register(motor_device_t *dev, uint16_t count) {
 
     if (d->type_id == 0U)
       continue;
+    if (s_device_count >= MOTOR_DEVICE_MAX) {
+      motor_exit_critical(primask);
+      return -1;
+    }
 
     /* 框架只填"框架自己的"字段；group/上下限/通道/上下文分别由
        motor_init.c 的声明与型号表、驱动 probe 负责 */
@@ -84,11 +115,52 @@ int motor_device_register(motor_device_t *dev, uint16_t count) {
       s_device_tail->next = d;
       s_device_tail = d;
     }
+    s_device_table[s_device_count] = d;
     s_device_count++;
   }
   motor_exit_critical(primask);
 
   return 0;
+}
+
+void motor_rx_lut_rebuild(void) {
+  uint32_t primask = motor_enter_critical();
+  memset(s_rx_dir, -1, sizeof(s_rx_dir));
+  s_rx_page_used = 0U;
+  s_rx_lut_fallback = 0U;
+
+  for (motor_device_t *dev = s_device_head; dev != NULL; dev = dev->next) {
+    if (dev->ops == NULL || dev->ops->storage_data == NULL)
+      continue;
+
+    int8_t bus = motor_bus_index(dev->hfdcan);
+    if (bus < 0 || dev->rx_id >= MOTOR_CAN_ID_MAX ||
+        dev->index >= MOTOR_DEVICE_MAX) {
+      s_rx_lut_fallback = 1U;
+      continue;
+    }
+
+    uint16_t page_idx = dev->rx_id >> MOTOR_LUT_PAGE_SHIFT;
+    uint16_t offset = dev->rx_id & (MOTOR_LUT_PAGE_SIZE - 1U);
+    int8_t page_slot = s_rx_dir[bus][page_idx];
+    if (page_slot < 0) {
+      if (s_rx_page_used >= MOTOR_LUT_POOL_MAX) {
+        s_rx_lut_fallback = 1U;
+        continue;
+      }
+      page_slot = (int8_t)s_rx_page_used++;
+      memset(s_rx_pages[(uint8_t)page_slot], 0, sizeof(s_rx_pages[0]));
+      s_rx_dir[bus][page_idx] = page_slot;
+    }
+
+    if (s_rx_pages[(uint8_t)page_slot][offset] != MOTOR_LUT_EMPTY_DEV) {
+      /* 同一 (总线, rx_id) 出现多设备时保留链式兜底路径，避免丢帧 */
+      s_rx_lut_fallback = 1U;
+      continue;
+    }
+    s_rx_pages[(uint8_t)page_slot][offset] = (uint8_t)(dev->index + 1U);
+  }
+  motor_exit_critical(primask);
 }
 
 int motor_driver_match(void) {
@@ -126,7 +198,14 @@ int motor_driver_match(void) {
     }
   }
 
+  motor_rx_lut_rebuild();
   return matched;
+}
+
+motor_device_t *motor_device_get(uint16_t idx) {
+  if (idx >= s_device_count)
+    return NULL;
+  return s_device_table[idx];
 }
 
 motor_device_t *motor_find_by_name(const char *name) {
@@ -183,29 +262,47 @@ int motor_set_current_zero(motor_device_t *dev) {
   return result;
 }
 
+static inline int motor_deliver_rx(motor_device_t *dev, const uint8_t *data) {
+  if (dev == NULL || dev->ops == NULL || dev->ops->storage_data == NULL)
+    return -1;
+
+  /* 同总线 rx_id 唯一：由驱动 storage_data 校验载荷并返回 0（有效）或 -1（忽略）；
+     If_Online 由驱动按协议置位，框架不覆盖，也仅在成功解码时推进计数。 */
+  uint32_t rx_cycle = DWT->CYCCNT;
+  if (dev->ops->storage_data(dev, data) != 0)
+    return -1;
+  dev->feedback_cycle = rx_cycle;
+  dev->feedback_count++;
+  if (dev->data.If_Online != 0U)
+    dev->online_rx_ping = 1U;
+  return 0;
+}
+
 int motor_receive(FDCAN_HandleTypeDef *hfdcan, uint16_t id,
                   const uint8_t *data) {
   if (hfdcan == NULL || data == NULL)
     return -1;
 
-  for (motor_device_t *dev = s_device_head; dev != NULL; dev = dev->next) {
-    if (dev->hfdcan != hfdcan)
-      continue;
-    if (dev->rx_id != id)
-      continue;
-    if (dev->ops == NULL || dev->ops->storage_data == NULL)
-      continue;
+  int8_t bus = motor_bus_index(hfdcan);
+  if (bus >= 0 && id < MOTOR_CAN_ID_MAX) {
+    int8_t page_slot = s_rx_dir[bus][id >> MOTOR_LUT_PAGE_SHIFT];
+    if (page_slot >= 0) {
+      uint8_t dev_slot =
+          s_rx_pages[(uint8_t)page_slot][id & (MOTOR_LUT_PAGE_SIZE - 1U)];
+      if (dev_slot != MOTOR_LUT_EMPTY_DEV) {
+        return motor_deliver_rx(s_device_table[dev_slot - 1U], data);
+      }
+    }
+  }
 
-    /* 同总线 rx_id 唯一：由驱动 storage_data 校验载荷并返回 0（有效）或 -1（忽略）；
-       If_Online 由驱动按协议置位，框架不覆盖，也仅在成功解码时推进计数。 */
-    uint32_t rx_cycle = DWT->CYCCNT;
-    if (dev->ops->storage_data(dev, data) != 0)
-      return -1;
-    dev->feedback_cycle = rx_cycle;
-    dev->feedback_count++;
-    if (dev->data.If_Online != 0U)
-      dev->online_rx_ping = 1U;
-    return 0;
+  if (s_rx_lut_fallback == 0U)
+    return -1;
+
+  for (motor_device_t *dev = s_device_head; dev != NULL; dev = dev->next) {
+    if (dev->hfdcan != hfdcan || dev->rx_id != id)
+      continue;
+    if (motor_deliver_rx(dev, data) == 0)
+      return 0;
   }
 
   return -1;

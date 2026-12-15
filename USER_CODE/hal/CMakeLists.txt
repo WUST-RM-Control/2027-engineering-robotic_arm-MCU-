@@ -4,7 +4,6 @@ target_sources(hal
 PRIVATE
     CAN_Driver.c
     DWT.c
-    comm_os.c
     USART_Driver.c
     USB_Driver.c
 PUBLIC
@@ -13,16 +12,15 @@ PUBLIC
     FILES
         CAN_Driver.h
         DWT.h
-        comm_os.h
         USART_Driver.h
         USB_Driver.h
 )
 
-# .c 里还用到 common（Vofa 等），在 common 的 CMakeLists 里再回链，避免循环创建顺序问题
+# L2 外设封装层：仅依赖底层 HAL、L0 common（RingBuffer）与 L1 osal，严禁反向依赖 device
 target_link_libraries(hal PUBLIC
     stm32cubemx
-    device
     common
+    osal
 )
 
 target_include_directories(hal PUBLIC
